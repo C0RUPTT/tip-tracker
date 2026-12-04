@@ -189,3 +189,36 @@ label > .money-box input { width: 100%; }
 .pay-settings.needs-setup { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 label.inline-money > .money-box { display: inline-flex; margin-top: 0; }
 label.inline-money > .money-box input { width: 110px; }
+
+/* v1.3: jobs, overtime, stats */
+.job-pick-wrap:empty { display: none; }
+.job-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 10px; }
+.job-pick button { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 999px; padding: 10px 14px; font: inherit; font-size: 16px; min-height: 44px; }
+.job-pick button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+.job-pick-label { font-size: 15px; font-weight: 600; margin: 6px 0 0; }
+.home-job { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.home-job .name { font-weight: 600; }
+.pay-settings h3 small { font-weight: 400; }
+.pay-settings p.small { margin: 4px 0; font-size: 15px; }
+.seg.mult { margin-top: 12px; }
+.seg.mult button { font-size: 14px; }
+.job-list { list-style: none; padding: 0; margin: 0 0 10px; }
+.job-list li { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+.job-list .row { display: flex; gap: 8px; align-items: flex-end; }
+.job-list .row label { margin: 4px 0; }
+.job-list .row label:first-child { flex: 1; }
+.job-list .row .money-box input { width: 100px; }
+.job-list .check-row { display: flex; align-items: center; gap: 8px; font-weight: 400; font-size: 15px; }
+.job-list .check-row input { width: 22px; height: 22px; }
+.job-list .job-foot { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); }
+.job-list .job-foot button { border: 0; background: none; color: var(--danger); font: inherit; font-weight: 600; }
+.period-nav { margin-top: 10px; }
+.period-nav h2 { font-size: 17px; text-align: center; }
+.job-filter { display: flex; align-items: center; gap: 10px; }
+.job-filter select { flex: 1; min-height: 44px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); padding: 6px 10px; }
+#totals { margin-top: 8px; }
+#totals .kv { font-size: 16px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+#totals .kv:last-child { border-bottom: 0; }
+#totals .kv.sub span { padding-left: 14px; }
+#totals .kv.sub { font-size: 14px; }
+#totals .kv.kept b { color: var(--ok-ink); }

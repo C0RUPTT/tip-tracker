@@ -3,14 +3,16 @@
  *
  * The rule, matching the "Employee Clock Out" slip:
  *   Declared Tips   = Charge Tips - Tipshare        (the slip already did this)
- *   Take-home tips  = Declared Tips + Cash tips     (tip share is NOT subtracted again)
- *   Wages           = hours x hourly wage
+ *   Take-home tips  = Declared Tips + Cash tips + Tip in   (tip share is NOT subtracted again)
+ *   Paid hours      = hours - unpaid break
+ *   Wages           = paid hours x hourly wage x pay multiplier (1, 1.5 overtime, 2 double time)
  *   Total pay       = wages + take-home tips
  *   Effective $/hr  = total pay / hours
  *
  * Paycheck deductions (optional, from the user's own paystubs):
  *   Deduction rate  = total deductions / gross pay   (summed over every paystub entered)
- *   Deductions      = rate x (wages + Declared Tips)  (what payroll sees and withholds on)
+ *   Deductions      = rate x (wages + Declared Tips + Tip in)  (what payroll sees and withholds on);
+ *                     zero for a job that isn't paid through payroll (e.g. babysitting)
  *   You keep        = total pay - deductions          (cash tips not on the slip are kept in full)
  *
  * Carry Over Tips is stored but never added or subtracted: its meaning is not
@@ -105,18 +107,25 @@
       ? num(shift.declaredTips)
       : (declaredFrom(shift.chargeTips, shift.tipShare) || 0);
     const cash = num(shift.cashTips) || 0;
-    const hours = num(shift.hours);
+    const tipIn = num(shift.tipIn) || 0;
+    const rawHours = num(shift.hours) || 0;
+    const breakHours = Math.max(0, num(shift.breakMinutes) || 0) / 60;
+    const hours = Math.max(0, rawHours - breakHours);
     const wage = num(shift.wage) || 0;
-    const takeHomeTips = round2(declared + cash);
-    const wages = hours ? round2(hours * wage) : 0;
+    const multiplier = num(shift.payMultiplier) || 1;
+    const takeHomeTips = round2(declared + cash + tipIn);
+    const wages = hours ? round2(hours * wage * multiplier) : 0;
     const total = round2(wages + takeHomeTips);
     return {
       declared: round2(declared),
       cash: round2(cash),
+      tipIn: round2(tipIn),
       takeHomeTips,
       wages,
       total,
-      hours: hours || 0,
+      hours,
+      breakHours,
+      multiplier,
       effectiveHourly: hours ? round2(total / hours) : null,
       tipsPerHour: hours ? round2(takeHomeTips / hours) : null,
     };
@@ -165,13 +174,14 @@
   }
 
   /** What's left of one shift after paycheck deductions (null if no rate yet). */
-  function afterDeductions(shift, rate) {
+  function afterDeductions(shift, rate, throughPayroll) {
     if (rate === null || rate === undefined) return null;
     const p = shiftPay(shift);
-    const taxed = round2(p.wages + p.declared);
+    const payroll = throughPayroll !== false;
+    const taxed = payroll ? round2(p.wages + p.declared + p.tipIn) : 0;
     const deductions = round2(taxed * rate);
     const kept = round2(p.total - deductions);
-    return { rate, taxed, deductions, kept, keptHourly: p.hours ? round2(kept / p.hours) : null };
+    return { rate, payroll, taxed, deductions, kept, keptHourly: p.hours ? round2(kept / p.hours) : null };
   }
 
   /** "If I make $60 (on my paycheck), what do I keep?" */
@@ -185,25 +195,28 @@
     return (Math.round(rate * 1000) / 10).toFixed(1) + '%';
   }
 
-  function summarize(shifts, rate) {
-    let total = 0, hours = 0, tips = 0, wages = 0, kept = 0;
+  /**
+   * Totals for a list of shifts. `rate` (optional) adds "kept after taxes";
+   * `isTaxed(shift)` (optional) says whether a shift's job goes through payroll.
+   */
+  function summarize(shifts, rate, isTaxed) {
+    const t = { total: 0, hours: 0, tips: 0, wages: 0, kept: 0, chargeTips: 0, tipShare: 0, declared: 0, cash: 0, tipIn: 0, sales: 0 };
     for (const s of shifts) {
       const p = shiftPay(s);
-      total += p.total; hours += p.hours; tips += p.takeHomeTips; wages += p.wages;
-      const a = afterDeductions(s, rate);
-      if (a) kept += a.kept;
+      t.total += p.total; t.hours += p.hours; t.tips += p.takeHomeTips; t.wages += p.wages;
+      t.chargeTips += num(s.chargeTips) || 0; t.tipShare += num(s.tipShare) || 0;
+      t.declared += p.declared; t.cash += p.cash; t.tipIn += p.tipIn; t.sales += num(s.sales) || 0;
+      const a = afterDeductions(s, rate, isTaxed ? isTaxed(s) : true);
+      if (a) t.kept += a.kept;
     }
     const hasRate = rate !== null && rate !== undefined;
-    return {
+    for (const k of Object.keys(t)) if (k !== 'hours') t[k] = round2(t[k]);
+    return Object.assign(t, {
       count: shifts.length,
-      total: round2(total),
-      hours,
-      tips: round2(tips),
-      wages: round2(wages),
-      effectiveHourly: hours ? round2(total / hours) : null,
-      kept: hasRate ? round2(kept) : null,
-      keptHourly: hasRate && hours ? round2(kept / hours) : null,
-    };
+      effectiveHourly: t.hours ? round2(t.total / t.hours) : null,
+      kept: hasRate ? t.kept : null,
+      keptHourly: hasRate && t.hours ? round2(t.kept / t.hours) : null,
+    });
   }
 
   const api = {

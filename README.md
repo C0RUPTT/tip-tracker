@@ -5,6 +5,8 @@ A restaurant tip and pay tracker for iPhone, added to the home screen from Safar
 - **Data:** stored only on each phone (localStorage). There are no accounts and nothing is uploaded. Each person uses their own phone, so their data stays separate.
 - **Photo reading:** Tesseract.js runs on the phone and is bundled in `vendor/tesseract`. It's free, works offline and never sends the photo anywhere.
 - **Slip parsing:** done in `js/parser.js`. To support a different layout or fix a label OCR keeps misreading, add a regex to `SLIP_FIELDS`.
+- **Jobs:** each job has its own wage and a "paid through payroll" switch (off = no taxes taken out, e.g. babysitting). Shifts can have an unpaid break, overtime (1.5x / 2x) and "tip in".
+- **Stats tab:** totals for a week, month, year or custom range, filterable by job, plus simple charts for that period.
 - **Several slips at once:** pick several photos; they're read in order in the background and reviewed one by one, with a warning for a shift that's already saved.
 - **What you keep after taxes:** by default it's estimated from the tax rules in `js/tax.js` (Oregon, single). That covers federal brackets with the "no tax on tips" deduction, Social Security and Medicare, Oregon income tax, Paid Leave Oregon and the transit tax, applied to yearly income projected from the shifts logged. Optionally, add paystubs (gross pay and total deductions) to use what the checks really take out; Settings lets you pick either source. **Update `TAX_TABLES` in `js/tax.js` every year.**
 - **Pay math:** in `js/calc.js`. Declared = Charge − Tipshare. Take-home = Declared + cash. Total = wages + take-home. Effective $/hr = total ÷ hours. Carry Over Tips is stored and flagged but never added.

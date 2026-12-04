@@ -82,45 +82,30 @@
       compareTakeaway(groups, values, v => C.money(v), 'bring the most tips', ' per shift'));
   }
 
-  function weeklyTotals(shifts, weeksBack) {
-    const today = C.toISODate(new Date());
-    const thisWeek = C.weekStart(today);
-    const weeks = [];
-    for (let i = weeksBack - 1; i >= 0; i--) {
-      const d = C.parseISODate(thisWeek); d.setDate(d.getDate() - 7 * i);
-      weeks.push(C.toISODate(d));
-    }
-    const sums = weeks.map(w => C.summarize(shifts.filter(s => C.weekStart(s.date) === w)));
-    const fmtWeek = iso => { const d = C.parseISODate(iso); return (d.getMonth() + 1) + '/' + d.getDate(); };
-    const bars = weeks.map((w, i) => ({ label: fmtWeek(w), sub: i === weeks.length - 1 ? 'this wk' : '', value: sums[i].count ? sums[i].total : null, text: C.money(sums[i].total, { whole: true }) }));
-    const worked = sums.map((s, i) => ({ s, w: weeks[i] })).filter(x => x.s.count);
+  /** timeline = { title, sub, unit: 'day'|'week'|'month', buckets: [{ label, sub, shifts }] } */
+  function totalsOverTime(timeline) {
+    const sums = timeline.buckets.map(b => C.summarize(b.shifts));
+    const bars = timeline.buckets.map((b, i) => ({ label: b.label, sub: b.sub || '', value: sums[i].count ? sums[i].total : null, text: C.money(sums[i].total, { whole: true }) }));
+    const worked = timeline.buckets.map((b, i) => ({ b, s: sums[i] })).filter(x => x.s.count);
+    const unit = timeline.unit;
     let take;
-    const past = worked.filter(x => x.w !== thisWeek);
-    if (!worked.length) take = 'No shifts in the last ' + weeksBack + ' weeks yet.';
-    else if (!past.length) take = `This week so far you've earned ${C.money(worked[0].s.total)}.`;
-    else if (past.length === 1) take = `In the week of ${fmtWeek(past[0].w)} you earned ${C.money(past[0].s.total)}. Save more weeks to compare them.`;
+    if (!worked.length) take = 'No shifts in this period yet.';
+    else if (worked.length === 1) take = `All of it came from ${unit === 'day' ? worked[0].b.long : 'the ' + unit + ' of ' + worked[0].b.long}: ${C.money(worked[0].s.total)}.`;
     else {
-      const best = past.reduce((a, b) => (b.s.total > a.s.total ? b : a));
-      const avg = past.reduce((a, b) => a + b.s.total, 0) / past.length;
-      take = `Your best full week was the week of ${fmtWeek(best.w)} at ${C.money(best.s.total)}. A typical week you worked brought in about ${C.money(avg, { whole: true })}.`;
+      const best = worked.reduce((a, b) => (b.s.total > a.s.total ? b : a));
+      const avg = worked.reduce((a, b) => a + b.s.total, 0) / worked.length;
+      take = `Your best ${unit} was ${best.b.long} at ${C.money(best.s.total)}. A typical ${unit} you worked brought in about ${C.money(avg, { whole: true })}.`;
     }
-    return card('Total pay each week',
-      'Wages + tips, weeks starting Monday (last ' + weeksBack + ' weeks)',
-      barSVG(bars), take);
+    return card(timeline.title, timeline.sub, barSVG(bars), take);
   }
 
-  function render(container, shifts, days) {
-    let list = shifts;
-    if (days) {
-      const from = new Date(); from.setDate(from.getDate() - days + 1);
-      const fromISO = C.toISODate(from);
-      list = shifts.filter(s => s.date >= fromISO);
-    }
-    if (!shifts.length) {
-      container.innerHTML = '<div class="card empty">Charts appear here once you\'ve saved a few shifts.</div>';
+  /** list = shifts in the chosen period; timeline = buckets for the "over time" chart. */
+  function render(container, list, timeline) {
+    if (!list.length) {
+      container.innerHTML = '<div class="card empty">No shifts in this period. Charts appear here once there are some.</div>';
       return;
     }
-    container.innerHTML = hourlyByWeekday(list) + tipsByWeekday(list) + weeklyTotals(shifts, 8);
+    container.innerHTML = hourlyByWeekday(list) + tipsByWeekday(list) + totalsOverTime(timeline);
   }
 
   root.TipCharts = { render, barSVG };

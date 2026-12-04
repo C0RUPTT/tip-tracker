@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -23,11 +23,15 @@
     h = h % 12 || 12;
     return h + ':' + String(m).padStart(2, '0') + ' ' + ap;
   }
+  const jobOf = s => Store.job(s.jobId);
+  const isTaxed = s => jobOf(s).payroll !== false;   // babysitting etc. isn't run through payroll
+  const multiJob = () => Store.jobs().length > 1;
+
   /** Where the "what you keep" percentage comes from: the tax estimate, or the user's paystubs. */
   function deductionInfo() {
     const st = Store.settings();
     const stubRate = C.deductionRate(st.paystubs);
-    const est = self.TipTax.estimateFromShifts(Store.all(), today());
+    const est = self.TipTax.estimateFromShifts(Store.all().filter(isTaxed), today());
     const usePaystubs = stubRate !== null && st.deductionSource !== 'rules';
     return { rate: usePaystubs ? stubRate : est.rate, source: usePaystubs ? 'paystubs' : 'rules', stubRate, est };
   }
@@ -43,7 +47,7 @@
     current = view;
     $$('.view').forEach(v => (v.hidden = v.id !== 'view-' + view));
     $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
-    $('#title').textContent = { home: 'Tip Tracker', add: wiz.editing ? 'Edit shift' : 'Add a shift', calendar: 'Calendar', charts: 'Charts', settings: 'Settings' }[view];
+    $('#title').textContent = { home: 'Tip Tracker', add: wiz.editing ? 'Edit shift' : 'Add a shift', calendar: 'Calendar', charts: 'Stats', settings: 'Settings' }[view];
     if (view === 'home') renderHome();
     if (view === 'calendar') renderCalendar();
     if (view === 'charts') renderCharts();
@@ -63,17 +67,20 @@
     const p = C.shiftPay(s);
     const flag = C.shiftFlags(s).length ? ' <span class="flag" title="Needs a look">⚠️</span>' : '';
     return `<li><button class="shift-row" data-id="${esc(s.id)}">
-      <span class="d">${prettyDate(s.date)}${flag}<small>${[esc(s.job || ''), C.formatHoursLong(p.hours)].filter(Boolean).join(' · ')}</small></span>
+      <span class="d">${prettyDate(s.date)}${flag}<small>${[multiJob() ? esc(jobOf(s).name) : '', esc(s.job || ''), C.formatHoursLong(p.hours)].filter(Boolean).join(' · ')}</small></span>
       <span class="m"><b>${C.money(p.total)}</b><small>${C.money(p.takeHomeTips)} tips · ${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly) + '/hr'}</small></span>
     </button></li>`;
+  }
+  function renderHomeTotals() {
+    const all = Store.all(), wk = C.weekStart(today()), mo = today().slice(0, 7), r = rate();
+    $('#sum-week').innerHTML = sumCard('This week', C.summarize(all.filter(s => s.date >= wk), r, isTaxed));
+    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], C.summarize(all.filter(s => s.date.startsWith(mo)), r, isTaxed));
   }
   function renderHome() {
     const all = Store.all();
     const wk = C.weekStart(today());
     const mo = today().slice(0, 7);
-    const r = rate();
-    $('#sum-week').innerHTML = sumCard('This week', C.summarize(all.filter(s => s.date >= wk), r));
-    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], C.summarize(all.filter(s => s.date.startsWith(mo)), r));
+    renderHomeTotals();
     renderPaySettings();
     $('#recent').innerHTML = all.length ? all.slice(0, 7).map(shiftRow).join('') : '<li class="empty">No shifts yet. Tap “Add a shift” after work.</li>';
     const last = Store.settings().lastBackup;
@@ -83,21 +90,43 @@
     nag.innerHTML = last ? `Last backup was ${Math.floor(days)} days ago. <a href="#" data-goto="settings">Save a backup</a>` : `You haven't saved a backup yet. <a href="#" data-goto="settings">Save one now</a> so your shifts are safe.`;
   }
 
+  const wageText = w => (w != null ? Number(w).toFixed(2) : '');
   function renderPaySettings() {
-    const st = Store.settings();
-    const w = $('#home-wage');
-    if (document.activeElement !== w) w.value = st.wage != null ? Number(st.wage).toFixed(2) : '';
-    $('#pay-settings').classList.toggle('needs-setup', st.wage == null);
+    const jobs = Store.jobs();
+    $('#home-jobs').innerHTML = jobs.map(j => `<label class="home-job"><span class="name">${esc(j.name)}</span>
+      <span class="money-box">$<input type="text" inputmode="decimal" data-job="${esc(j.id)}" data-field="wage" value="${wageText(j.wage)}" placeholder="16.80" autocomplete="off"><span class="unit">/hr</span></span></label>`).join('');
+    renderPayInfo();
+  }
+  /** The line under the jobs on Home (doesn't rebuild the wage boxes, so typing isn't interrupted). */
+  function renderPayInfo() {
+    const missing = Store.jobs().some(j => j.wage == null);
+    $('#pay-settings').classList.toggle('needs-setup', missing);
     const info = deductionInfo(), r = info.rate;
-    $('#home-deductions').innerHTML = (st.wage == null ? '<b>Set your wage once. New shifts start with it.</b> ' : '') +
+    $('#home-deductions').innerHTML = (missing ? '<b>Set your hourly wage once. New shifts start with it.</b> ' : '') +
       `Taxes ≈ <b>${C.percent(r)}</b> (${info.source === 'paystubs' ? 'from your paystubs' : 'estimate'}). If you make $60, you keep about <b>${C.money(C.keepFrom(60, r))}</b>. <a href="#" data-goto="settings">Details</a>`;
   }
-  $('#home-wage').addEventListener('change', e => {
-    const v = C.num(e.target.value);
-    if (e.target.value.trim() && (v === null || v < 0)) { toast('That is not a dollar amount'); return renderPaySettings(); }
-    Store.setSetting('wage', v === null ? null : C.round2(v));
-    renderPaySettings();
-    toast(v === null ? 'Wage cleared' : 'Wage saved: ' + C.money(v) + '/hr');
+
+  /** Any job field edited on Home or in Settings: name, wage, payroll. */
+  document.addEventListener('change', e => {
+    const el = e.target, id = el.dataset && el.dataset.job, field = el.dataset && el.dataset.field;
+    if (!id || !field) return;
+    const job = Store.job(id);
+    if (field === 'name') {
+      const v = el.value.trim();
+      if (!v) { el.value = job.name; return; }
+      Store.upsertJob({ id, name: v });
+      toast('Job renamed: ' + v);
+    } else if (field === 'wage') {
+      const v = C.num(el.value);
+      if (el.value.trim() && (v === null || v < 0)) { toast('That is not a dollar amount'); el.value = wageText(job.wage); return; }
+      Store.upsertJob({ id, wage: v === null ? null : C.round2(v) });
+      toast(v === null ? 'Wage cleared' : `${job.name}: ${C.money(v)}/hr saved`);
+    } else if (field === 'payroll') {
+      Store.upsertJob({ id, payroll: el.checked });
+      toast(el.checked ? `${job.name}: taxes taken out by payroll` : `${job.name}: paid directly, no taxes taken out`);
+    }
+    if (current === 'home') { renderPayInfo(); renderHomeTotals(); }
+    if (current === 'settings') renderDeductions();
   });
 
   // ── add / edit wizard ──────────────────────────────────────────────────
@@ -105,11 +134,17 @@
   const STEP_NAMES = { source: 'Slip', slip: 'Check', cash: 'Cash', wage: 'Wage', review: 'Save' };
   const wiz = { step: 'source', draft: {}, editing: false, declaredTouched: false, hoursTouched: false, ocr: null };
   const fSlip = $('#form-slip'), fCash = $('#form-cash'), fWage = $('#form-wage');
-  const MONEY_FIELDS = ['sales', 'chargeTips', 'tipShare', 'declaredTips', 'carryOver'];
+  const MONEY_FIELDS = ['sales', 'chargeTips', 'tipShare', 'declaredTips', 'carryOver', 'tipIn'];
+
+  function renderJobPick(sel) {
+    const jobs = Store.jobs();
+    $(sel).innerHTML = jobs.length < 2 ? '' : `<p class="job-pick-label">Which job?</p><div class="job-pick">${
+      jobs.map(j => `<button type="button" data-pick-job="${esc(j.id)}" class="${j.id === wiz.draft.jobId ? 'active' : ''}">${esc(j.name)}</button>`).join('')}</div>`;
+  }
 
   function resetDraft(existing) {
     wiz.editing = !!existing;
-    wiz.draft = existing ? Object.assign({}, existing) : { date: today() };
+    wiz.draft = existing ? Object.assign({}, existing) : { date: today(), jobId: Store.defaultJob().id };
     wiz.declaredTouched = !!existing;
     wiz.hoursTouched = !!existing;
     wiz.ocr = null;
@@ -136,11 +171,18 @@
       $('#cash-error').textContent = '';
       setTimeout(() => fCash.cashTips.focus(), 50);
     }
+    if (step === 'source') renderJobPick('#source-jobs');
     if (step === 'wage') {
-      const w = wiz.draft.wage != null ? wiz.draft.wage : Store.settings().wage;
+      renderJobPick('#wage-jobs');
+      const job = Store.job(wiz.draft.jobId);
+      const w = wiz.draft.wage != null ? wiz.draft.wage : job.wage;
       fWage.wage.value = w != null ? w : '';
       fWage.note.value = wiz.draft.note || '';
-      $('#wage-hint').textContent = `Your base pay per hour for this shift (${C.formatHoursLong(wiz.draft.hours)} worked). We'll remember it for next time.`;
+      renderMult();
+      const paid = C.shiftPay(wiz.draft).hours;
+      $('#wage-hint').textContent = `${job.name}: ${C.formatHoursLong(paid)} paid. ` + (wiz.editing
+        ? 'Changing the wage here only changes this shift.'
+        : `Changing the wage here also updates ${job.name}'s wage for next time.`);
       $('#wage-error').textContent = '';
     }
     if (step === 'review') renderReview();
@@ -151,8 +193,14 @@
     window.scrollTo(0, 0);
   }
 
+  function renderMult() {
+    const m = C.num(wiz.draft.payMultiplier) || 1;
+    $$('#mult button').forEach(b => b.classList.toggle('active', Number(b.dataset.mult) === m));
+  }
+
   function fillSlipForm() {
     const d = wiz.draft;
+    fSlip.breakMinutes.value = d.breakMinutes ? d.breakMinutes : '';
     fSlip.date.value = d.date || '';
     fSlip.job.value = d.job || '';
     fSlip.timeIn.value = d.timeIn || '';
@@ -221,13 +269,17 @@
       if (raw && v === null) return (err.textContent = `“${raw}” is not a dollar amount.`);
       money[k] = v;
     }
+    const brRaw = fSlip.breakMinutes.value.trim();
+    const breakMinutes = brRaw ? parseInt(brRaw, 10) : 0;
+    if (brRaw && (!/^\d+$/.test(brRaw) || breakMinutes >= hours * 60)) return (err.textContent = 'Unpaid break should be minutes, like 30, and shorter than the shift.');
     if (money.declaredTips === null && money.chargeTips !== null) money.declaredTips = C.declaredFrom(money.chargeTips, money.tipShare);
-    if (money.declaredTips === null) return (err.textContent = 'Please enter Declared Tips (or Charge Tips). Use 0 if there were none.');
-    const dup = Store.all().find(x => x.id !== wiz.draft.id && x.date === fSlip.date.value &&
+    if (money.declaredTips === null && wiz.ocr) return (err.textContent = 'Declared Tips wasn\'t found on the photo. Please type it (or Charge Tips and Tipshare). Use 0 if there were none.');
+    if (money.declaredTips === null) money.declaredTips = 0; // e.g. babysitting: no slip tips
+    const dup = Store.all().find(x => x.id !== wiz.draft.id && x.date === fSlip.date.value && x.jobId === wiz.draft.jobId &&
       (!fSlip.timeIn.value || !x.timeIn || x.timeIn === fSlip.timeIn.value));
     if (dup && !confirm(`You already saved a shift on ${prettyDate(dup.date)}${dup.timeIn ? ' starting ' + prettyTime(dup.timeIn) : ''} (${C.money(C.shiftPay(dup).total)}). Is this a different shift?`)) return;
     Object.assign(wiz.draft, money, {
-      date: fSlip.date.value, job: fSlip.job.value.trim(), timeIn: fSlip.timeIn.value, timeOut: fSlip.timeOut.value, hours,
+      date: fSlip.date.value, job: fSlip.job.value.trim(), timeIn: fSlip.timeIn.value, timeOut: fSlip.timeOut.value, hours, breakMinutes,
     });
     goStep('cash'); // ALWAYS ask for cash right after the card tips
   });
@@ -245,7 +297,7 @@
     e.preventDefault();
     const raw = fWage.wage.value.trim();
     const v = C.num(raw);
-    if (raw === '' || v === null || v < 0) return ($('#wage-error').textContent = 'Please enter your hourly wage (for example 2.13).');
+    if (raw === '' || v === null || v < 0) return ($('#wage-error').textContent = 'Please enter your hourly wage (for example 16.80).');
     wiz.draft.wage = C.round2(v);
     wiz.draft.note = fWage.note.value.trim();
     goStep('review');
@@ -255,25 +307,32 @@
     const p = C.shiftPay(s);
     const flags = C.shiftFlags(s);
     const info = deductionInfo();
-    const a = C.afterDeductions(s, info.rate);
+    const job = jobOf(s);
+    const a = C.afterDeductions(s, info.rate, job.payroll !== false);
+    const brk = p.breakHours ? ` after a ${Math.round(p.breakHours * 60)}m break` : '';
+    const mult = p.multiplier !== 1 ? ` × ${p.multiplier}` : '';
     return `
       <div class="hero"><div class="big-num">${C.money(p.total)}</div><div>total pay · <b>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly) + ' an hour'}</b></div>
         ${a ? `<div class="kept-line">you keep about <b>${C.money(a.kept)}</b> after taxes</div>` : ''}</div>
       <table class="breakdown">
         <tr><td>Declared Tips <small>(Charge ${C.money(C.num(s.chargeTips) || 0)} − Tipshare ${C.money(C.num(s.tipShare) || 0)})</small></td><td>${C.money(p.declared)}</td></tr>
         <tr><td>+ Cash tips</td><td>${C.money(p.cash)}</td></tr>
+        ${p.tipIn ? `<tr><td>+ Tip in</td><td>${C.money(p.tipIn)}</td></tr>` : ''}
         <tr class="sub"><td>= Take-home tips</td><td>${C.money(p.takeHomeTips)}</td></tr>
-        <tr><td>+ Wages <small>(${C.formatHoursLong(p.hours)} × ${C.money(C.num(s.wage) || 0)})</small></td><td>${C.money(p.wages)}</td></tr>
+        <tr><td>+ Wages <small>(${C.formatHoursLong(p.hours)}${brk} × ${C.money(C.num(s.wage) || 0)}${mult})</small></td><td>${C.money(p.wages)}</td></tr>
         <tr class="total"><td>= Total pay</td><td>${C.money(p.total)}</td></tr>
         <tr><td>÷ ${C.formatHoursLong(p.hours)} = Effective pay per hour</td><td>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly)}</td></tr>
-        ${a ? `<tr><td>− Taxes &amp; deductions <small>(${C.percent(a.rate)} of wages + Declared Tips, ${C.money(a.taxed)}; ${info.source === 'paystubs' ? 'from your paystubs' : 'tax estimate'})</small></td><td>−${C.money(a.deductions)}</td></tr>
+        ${a && !a.payroll ? `<tr><td>− Taxes <small>(${esc(job.name)} isn't paid through payroll, so nothing is taken out)</small></td><td>$0.00</td></tr>` : ''}
+        ${a && a.payroll ? `<tr><td>− Taxes &amp; deductions <small>(${C.percent(a.rate)} of wages + Declared Tips${p.tipIn ? ' + tip in' : ''}, ${C.money(a.taxed)}; ${info.source === 'paystubs' ? 'from your paystubs' : 'tax estimate'})</small></td><td>−${C.money(a.deductions)}</td></tr>` : ''}
+        ${a ? `
         <tr class="kept"><td>= You keep (estimate)</td><td>${C.money(a.kept)}</td></tr>
         <tr><td>Kept per hour</td><td>${a.keptHourly === null ? '—' : C.money(a.keptHourly)}</td></tr>` : ''}
       </table>
 
       ${flags.map(f => `<p class="notice warn">⚠️ ${esc(f)}</p>`).join('')}
       <div class="kv"><span>Date</span><b>${prettyDate(s.date, true)}</b></div>
-      ${s.job ? `<div class="kv"><span>Job</span><b>${esc(s.job)}</b></div>` : ''}
+      <div class="kv"><span>Job</span><b>${esc(job.name)}</b></div>
+      ${s.job ? `<div class="kv"><span>Position</span><b>${esc(s.job)}</b></div>` : ''}
       ${s.timeIn || s.timeOut ? `<div class="kv"><span>Time</span><b>${prettyTime(s.timeIn)} – ${prettyTime(s.timeOut)}</b></div>` : ''}
       ${C.num(s.sales) !== null ? `<div class="kv"><span>Sales</span><b>${C.money(C.num(s.sales))}</b></div>` : ''}
       ${C.num(s.carryOver) ? `<div class="kv"><span>Carry Over Tips</span><b>${C.money(C.num(s.carryOver))}</b></div>` : ''}
@@ -285,7 +344,10 @@
   function save() {
     const editing = wiz.editing;
     const s = Store.upsert(wiz.draft);
-    if (!editing) Store.setSetting('wage', s.wage); // editing an old shift never changes the remembered wage
+    if (!editing) { // editing an old shift never changes the job's wage
+      Store.setSetting('lastJobId', s.jobId);
+      Store.upsertJob({ id: s.jobId, wage: s.wage });
+    }
     calMonth = s.date.slice(0, 7); calDay = s.date;
     wiz.editing = false;
     if (batch.files.length > 1) { batch.saved++; return nextInBatch('Saved: ' + C.money(C.shiftPay(s).total)); }
@@ -429,22 +491,104 @@
     $('#day-shifts').innerHTML = ds.length ? ds.map(shiftRow).join('') : '<li class="empty">No shift saved for this day.</li>';
   }
 
-  // ── charts ─────────────────────────────────────────────────────────────
-  let chartDays = 90;
-  function renderCharts() {
-    $$('#period button').forEach(b => b.classList.toggle('active', Number(b.dataset.days) === chartDays));
-    self.TipCharts.render($('#charts'), Store.all(), chartDays);
+  // ── stats: totals for a week / month / year / custom range ─────────────
+  const stats = { period: 'month', anchor: today(), from: null, to: null, job: 'all' };
+  const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const addDays = (iso, n) => { const d = C.parseISODate(iso); d.setDate(d.getDate() + n); return C.toISODate(d); };
+  const md = iso => { const d = C.parseISODate(iso); return (d.getMonth() + 1) + '/' + d.getDate(); };
+  const nice = iso => { const d = C.parseISODate(iso); return SHORT_MONTHS[d.getMonth()] + ' ' + d.getDate(); };
+
+  function statsRange() {
+    const a = C.parseISODate(stats.anchor), y = a.getFullYear(), m = a.getMonth();
+    if (stats.period === 'week') { const f = C.weekStart(stats.anchor), t = addDays(f, 6); return { from: f, to: t, label: `${nice(f)} – ${nice(t)}, ${C.parseISODate(t).getFullYear()}` }; }
+    if (stats.period === 'month') return { from: C.toISODate(new Date(y, m, 1)), to: C.toISODate(new Date(y, m + 1, 0)), label: MONTHS[m] + ' ' + y };
+    if (stats.period === 'year') return { from: y + '-01-01', to: y + '-12-31', label: String(y) };
+    const to = stats.to || today(), from = stats.from || addDays(to, -29);
+    return from <= to ? { from, to, label: `${nice(from)} – ${nice(to)}` } : { from: to, to: from, label: `${nice(to)} – ${nice(from)}` };
   }
+
+  /** Buckets for the "total pay over time" chart: days, weeks or months. */
+  function statsTimeline(range, list) {
+    const days = Math.round((C.parseISODate(range.to) - C.parseISODate(range.from)) / 864e5) + 1;
+    const buckets = [];
+    if (stats.period === 'week' || (stats.period === 'custom' && days <= 14)) {
+      for (let d = range.from; d <= range.to; d = addDays(d, 1)) {
+        buckets.push({ label: WEEKDAY[C.parseISODate(d).getDay()], sub: md(d), long: prettyDate(d), shifts: list.filter(s => s.date === d) });
+      }
+      return { title: 'Total pay each day', sub: 'Wages + tips', unit: 'day', buckets };
+    }
+    if (stats.period === 'month' || (stats.period === 'custom' && days <= 120)) {
+      for (let w = C.weekStart(range.from); w <= range.to; w = addDays(w, 7)) {
+        buckets.push({ label: md(w), sub: '', long: nice(w), shifts: list.filter(s => C.weekStart(s.date) === w) });
+      }
+      return { title: 'Total pay each week', sub: 'Wages + tips, weeks starting Monday', unit: 'week', buckets };
+    }
+    const start = C.parseISODate(range.from);
+    for (let d = new Date(start.getFullYear(), start.getMonth(), 1); C.toISODate(d) <= range.to; d.setMonth(d.getMonth() + 1)) {
+      const key = C.toISODate(d).slice(0, 7);
+      buckets.push({ label: SHORT_MONTHS[d.getMonth()], sub: '', long: MONTHS[d.getMonth()], shifts: list.filter(s => s.date.startsWith(key)) });
+    }
+    return { title: 'Total pay each month', sub: 'Wages + tips', unit: 'month', buckets };
+  }
+
+  function renderCharts() {
+    $$('#period button').forEach(b => b.classList.toggle('active', b.dataset.period === stats.period));
+    const range = statsRange();
+    $('#period-label').textContent = range.label;
+    $('#period-nav').hidden = stats.period === 'custom';
+    $('#custom-range').hidden = stats.period !== 'custom';
+    if (stats.period === 'custom') { $('#range-from').value = range.from; $('#range-to').value = range.to; }
+    const jobs = Store.jobs();
+    if (stats.job !== 'all' && !jobs.some(j => j.id === stats.job)) stats.job = 'all';
+    $('.job-filter').hidden = jobs.length < 2;
+    $('#job-filter').innerHTML = '<option value="all">All jobs</option>' + jobs.map(j => `<option value="${esc(j.id)}">${esc(j.name)}</option>`).join('');
+    $('#job-filter').value = stats.job;
+
+    const list = Store.all().filter(s => s.date >= range.from && s.date <= range.to && (stats.job === 'all' || s.jobId === stats.job));
+    const info = deductionInfo();
+    const t = C.summarize(list, info.rate, isTaxed);
+    const row = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${v}</b></div>`;
+    $('#totals').innerHTML = !list.length ? '<p class="hint">No shifts in this period.</p>' : `
+      <h3>Totals</h3><div class="big-num">${C.money(t.total)}</div><p class="hint small">total pay (wages + tips) from ${t.count} ${t.count === 1 ? 'shift' : 'shifts'}</p>
+      ${row('You keep after taxes ≈', C.money(t.kept), 'kept')}
+      ${row('Pay per hour', t.effectiveHourly === null ? '—' : C.money(t.effectiveHourly))}
+      ${row('Hours worked', C.formatHoursLong(t.hours))}
+      ${row('Wages', C.money(t.wages))}
+      ${row('Take-home tips', C.money(t.tips))}
+      ${t.chargeTips ? row('Card tips (Charge Tips)', C.money(t.chargeTips), 'sub') : ''}
+      ${t.tipShare ? row('Tipshare (tip out)', '−' + C.money(t.tipShare), 'sub') : ''}
+      ${row('Declared Tips', C.money(t.declared), 'sub')}
+      ${row('Cash tips', C.money(t.cash), 'sub')}
+      ${t.tipIn ? row('Tip in', C.money(t.tipIn), 'sub') : ''}
+      ${t.sales ? row('Sales', C.money(t.sales)) : ''}`;
+    self.TipCharts.render($('#charts'), list, statsTimeline(range, list));
+  }
+  $('#job-filter').addEventListener('change', e => { stats.job = e.target.value; renderCharts(); });
+  $('#range-from').addEventListener('change', e => { stats.from = e.target.value || null; renderCharts(); });
+  $('#range-to').addEventListener('change', e => { stats.to = e.target.value || null; renderCharts(); });
 
   // ── settings / backup ──────────────────────────────────────────────────
   function renderSettings() {
     const st = Store.settings();
-    $('#default-wage').value = st.wage != null ? Number(st.wage).toFixed(2) : '';
+    renderJobs();
     const n = Store.all().length;
     $('#backup-status').textContent = `${n} ${n === 1 ? 'shift' : 'shifts'} saved on this phone. ` +
       (st.lastBackup ? 'Last backup: ' + new Date(st.lastBackup).toLocaleDateString() + '.' : 'No backup saved yet.');
     $('#app-version').textContent = 'Tip Tracker ' + APP_VERSION;
     renderDeductions();
+  }
+
+  function renderJobs() {
+    const jobs = Store.jobs();
+    $('#job-list').innerHTML = jobs.map(j => {
+      const n = Store.shiftCount(j.id);
+      return `<li>
+        <div class="row"><label>Job name <input type="text" data-job="${esc(j.id)}" data-field="name" value="${esc(j.name)}"></label>
+          <label>Wage <span class="money-box">$<input type="text" inputmode="decimal" data-job="${esc(j.id)}" data-field="wage" value="${wageText(j.wage)}" placeholder="16.80"></span></label></div>
+        <label class="check-row"><input type="checkbox" data-job="${esc(j.id)}" data-field="payroll" ${j.payroll !== false ? 'checked' : ''}> Paid through payroll (taxes taken out)</label>
+        <div class="job-foot"><span>${n} ${n === 1 ? 'shift' : 'shifts'}</span>${jobs.length > 1 && n === 0 ? `<button data-action="del-job" data-jobid="${esc(j.id)}">Remove</button>` : ''}</div>
+      </li>`;
+    }).join('');
   }
 
   function renderDeductions() {
@@ -463,7 +607,7 @@
       if (gap > 0.02) html += `<p class="hint small">Your checks take out more than your taxes are likely to be. The extra usually comes back as a refund at tax time, so the tax estimate is closer to what you really keep over the year.</p>`;
       else if (gap < -0.02) html += `<p class="hint small">Your checks take out less than the tax estimate, so you might owe a little at tax time.</p>`;
     }
-    html += `<p class="hint small">Cash tips that aren't on your slip don't go through payroll, so they're counted in full. A refund or bill at tax time isn't included.</p>`;
+    html += `<p class="hint small">Cash tips that aren't on your slip don't go through payroll, so they're counted in full. Jobs not paid through payroll (like babysitting) have nothing taken out here. A refund or bill at tax time isn't included.</p>`;
     $('#deduction-summary').innerHTML = html;
 
     const row = (label, v) => `<tr><td>${label}</td><td>${C.money(v, { whole: true })}</td></tr>`;
@@ -524,11 +668,6 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     return true;
   }
-  $('#default-wage').addEventListener('change', e => {
-    const v = C.num(e.target.value);
-    Store.setSetting('wage', v === null ? null : C.round2(v));
-    toast('Hourly wage saved');
-  });
   $('#restore-file').addEventListener('change', async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
@@ -552,13 +691,21 @@
 
   // ── one click handler for everything ───────────────────────────────────
   document.addEventListener('click', async e => {
-    const t = e.target.closest('[data-action],[data-view],[data-day],[data-id],[data-goto],#period button');
+    const t = e.target.closest('[data-action],[data-view],[data-day],[data-id],[data-goto],[data-period],[data-pick-job],[data-mult]');
     if (!t) return;
     if (t.dataset.goto) { e.preventDefault(); return show(t.dataset.goto); }
     if (t.dataset.view) return show(t.dataset.view);
     if (t.dataset.day) { calDay = t.dataset.day; return renderCalendar(); }
     if (t.dataset.id) return openDetail(t.dataset.id);
-    if (t.dataset.days !== undefined) { chartDays = Number(t.dataset.days); return renderCharts(); }
+    if (t.dataset.period) { stats.period = t.dataset.period; stats.anchor = today(); return renderCharts(); }
+    if (t.dataset.mult) { wiz.draft.payMultiplier = Number(t.dataset.mult); return renderMult(); }
+    if (t.dataset.pickJob) {
+      const job = Store.job(t.dataset.pickJob);
+      wiz.draft.jobId = job.id;
+      wiz.draft.wage = undefined; // use the new job's wage
+      if (wiz.step === 'wage') { fWage.wage.value = wageText(job.wage); goStep('wage'); } else renderJobPick('#source-jobs');
+      return;
+    }
     switch (t.dataset.action) {
       case 'add': return startAdd(null);
       case 'manual': wiz.draft.source = 'manual'; wiz.ocr = null; fillSlipForm(); return goStep('slip');
@@ -576,6 +723,24 @@
         calMonth = C.toISODate(d).slice(0, 7);
         return renderCalendar();
       }
+      case 'prev-period': case 'next-period': {
+        const dir = t.dataset.action === 'next-period' ? 1 : -1, d = C.parseISODate(stats.anchor);
+        if (stats.period === 'week') d.setDate(d.getDate() + 7 * dir);
+        else if (stats.period === 'month') { d.setDate(1); d.setMonth(d.getMonth() + dir); }
+        else d.setFullYear(d.getFullYear() + dir);
+        stats.anchor = C.toISODate(d);
+        return renderCharts();
+      }
+      case 'add-job': {
+        const j = Store.upsertJob({ name: 'New job', wage: null, payroll: true });
+        renderJobs();
+        const input = $(`#job-list [data-job="${j.id}"][data-field="name"]`);
+        if (input) { input.focus(); input.select(); }
+        return;
+      }
+      case 'del-job':
+        if (confirm('Remove this job?')) { Store.removeJob(t.dataset.jobid); renderJobs(); }
+        return;
       case 'close': return closeDetail();
       case 'edit': { closeDetail(); return startAdd(Store.get(detailId)); }
       case 'delete':

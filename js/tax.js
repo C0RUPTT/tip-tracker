@@ -89,7 +89,7 @@
     let pay = 0, tips = 0, earliest = todayISO;
     for (const s of recent) {
       const p = C.shiftPay(s);
-      pay += p.wages + p.declared; tips += p.declared;
+      pay += p.wages + p.declared + p.tipIn; tips += p.declared + p.tipIn;
       if (s.date < earliest) earliest = s.date;
     }
     const days = Math.min(90, Math.max(14, Math.round((today - C.parseISODate(earliest)) / 864e5) + 1));

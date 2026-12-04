@@ -2,27 +2,40 @@
  * store.js: data lives ONLY on this phone (localStorage). Nothing is sent anywhere.
  * Each person uses their own iPhone, so each person's data is separate and private.
  * Photos are never saved; only the numbers you confirm.
+ *
+ * Jobs: settings.jobs = [{ id, name, wage, payroll }]. Every shift has a jobId.
+ * `payroll: false` = paid directly (e.g. babysitting): no taxes are taken out of it.
  */
 (function (root) {
   'use strict';
   const KEY = 'tipTracker.v1';
 
   function blank() {
-    return { version: 1, shifts: [], settings: { wage: null, lastBackup: null, paystubs: [] } };
+    return { version: 1, shifts: [], settings: { wage: null, lastBackup: null, paystubs: [], jobs: [], lastJobId: null } };
+  }
+
+  /** Older data had one wage and no jobs: make a first job and put every shift in it. */
+  function migrate(d) {
+    if (!Array.isArray(d.settings.paystubs)) d.settings.paystubs = [];
+    if (!Array.isArray(d.settings.jobs)) d.settings.jobs = [];
+    if (!d.settings.jobs.length) d.settings.jobs.push({ id: 'job-1', name: 'Restaurant', wage: d.settings.wage != null ? d.settings.wage : null, payroll: true });
+    const first = d.settings.jobs[0].id;
+    for (const s of d.shifts) if (!s.jobId || !d.settings.jobs.some(j => j.id === s.jobId)) s.jobId = first;
+    if (!d.settings.jobs.some(j => j.id === d.settings.lastJobId)) d.settings.lastJobId = first;
+    return d;
   }
 
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
-      if (!raw) return blank();
+      if (!raw) return migrate(blank());
       const d = JSON.parse(raw);
-      if (!d || !Array.isArray(d.shifts)) return blank();
+      if (!d || !Array.isArray(d.shifts)) return migrate(blank());
       d.settings = Object.assign(blank().settings, d.settings || {});
-      if (!Array.isArray(d.settings.paystubs)) d.settings.paystubs = [];
-      return d;
+      return migrate(d);
     } catch (e) {
       console.error('load failed', e);
-      return blank();
+      return migrate(blank());
     }
   }
 
@@ -57,6 +70,26 @@
     settings() { return data.settings; },
     setSetting(k, v) { data.settings[k] = v; save(); },
 
+    jobs() { return data.settings.jobs.slice(); },
+    job(id) { return data.settings.jobs.find(j => j.id === id) || data.settings.jobs[0]; },
+    /** The job new shifts start with: the last one used. */
+    defaultJob() { return this.job(data.settings.lastJobId); },
+    upsertJob(job) {
+      if (!job.id) job.id = 'job-' + uid();
+      const i = data.settings.jobs.findIndex(j => j.id === job.id);
+      if (i >= 0) data.settings.jobs[i] = Object.assign({}, data.settings.jobs[i], job); else data.settings.jobs.push(job);
+      save();
+      return job;
+    },
+    /** Only a job with no shifts can be removed, and never the last job. */
+    removeJob(id) {
+      if (data.settings.jobs.length <= 1 || data.shifts.some(s => s.jobId === id)) return false;
+      data.settings.jobs = data.settings.jobs.filter(j => j.id !== id);
+      migrate(data); save();
+      return true;
+    },
+    shiftCount(jobId) { return data.shifts.filter(s => s.jobId === jobId).length; },
+
     exportJSON() {
       return JSON.stringify({ app: 'tip-tracker', exportedAt: new Date().toISOString(), version: data.version, shifts: data.shifts, settings: data.settings }, null, 2);
     },
@@ -75,11 +108,15 @@
       for (const p of (d.settings && d.settings.paystubs) || []) {
         if (p && p.id && !data.settings.paystubs.some(x => x.id === p.id)) data.settings.paystubs.push(p);
       }
+      for (const j of (d.settings && d.settings.jobs) || []) {
+        if (j && j.id && !data.settings.jobs.some(x => x.id === j.id)) data.settings.jobs.push(j);
+      }
+      migrate(data);
       save();
       return { added, updated };
     },
     exportCSV(calc) {
-      const cols = ['date', 'job', 'timeIn', 'timeOut', 'hours', 'wage', 'sales', 'chargeTips', 'tipShare', 'declaredTips', 'carryOver', 'cashTips', 'takeHomeTips', 'wages', 'totalPay', 'effectiveHourly', 'note'];
+      const cols = ['date', 'jobName', 'position', 'timeIn', 'timeOut', 'hours', 'breakMinutes', 'paidHours', 'wage', 'payMultiplier', 'sales', 'chargeTips', 'tipShare', 'declaredTips', 'carryOver', 'cashTips', 'tipIn', 'takeHomeTips', 'wages', 'totalPay', 'effectiveHourly', 'note'];
       const esc = v => {
         if (v === null || v === undefined) return '';
         const s = String(v);
@@ -89,14 +126,15 @@
       for (const s of this.all().reverse()) {
         const p = calc.shiftPay(s);
         const r = Object.assign({}, s, {
-          hours: s.hours != null ? calc.round2(s.hours) : '',
+          jobName: this.job(s.jobId).name, position: s.job,
+          hours: s.hours != null ? calc.round2(s.hours) : '', paidHours: calc.round2(p.hours), payMultiplier: p.multiplier,
           takeHomeTips: p.takeHomeTips, wages: p.wages, totalPay: p.total, effectiveHourly: p.effectiveHourly,
         });
         rows.push(cols.map(c => esc(r[c])).join(','));
       }
       return rows.join('\n') + '\n';
     },
-    eraseAll() { data = blank(); save(); },
+    eraseAll() { data = migrate(blank()); save(); },
     _reload() { data = load(); },
   };
 

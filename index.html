@@ -23,7 +23,9 @@
     <section id="view-home" class="view">
       <button class="btn primary big" data-action="add">+ Add a shift</button>
       <div class="card pay-settings" id="pay-settings">
-        <label class="inline-money">Hourly wage <span class="money-box">$<input type="text" id="home-wage" inputmode="decimal" placeholder="2.13" autocomplete="off"></span><span class="unit">/hr</span></label>
+        <h3>Your jobs <small>(hourly wage)</small></h3>
+        <div id="home-jobs"></div>
+        <p class="small"><a href="#" data-goto="settings">+ Add or edit jobs</a></p>
         <div id="home-deductions" class="hint small"></div>
       </div>
       <div id="backup-nag" class="notice" hidden></div>
@@ -41,6 +43,7 @@
       <ol class="steps" id="steps"></ol>
 
       <div class="step" data-step="source">
+        <div id="source-jobs" class="job-pick-wrap"></div>
         <h2>How do you want to add this shift?</h2>
         <label class="btn primary big file-btn">📷 Take photo of clock-out slip
           <input type="file" accept="image/*" capture="environment" id="photo-camera">
@@ -63,20 +66,22 @@
         <img id="slip-thumb" class="thumb" alt="Your slip photo" hidden>
         <div class="grid2">
           <label>Date <input type="date" name="date" required></label>
-          <label>Job <input type="text" name="job" placeholder="TP Server" autocomplete="off"></label>
+          <label>Position <small>(“Job” on the slip)</small><input type="text" name="job" placeholder="TP Server" autocomplete="off"></label>
           <label>Time in <input type="time" name="timeIn"></label>
           <label>Time out <input type="time" name="timeOut"></label>
           <label>Hours this shift <small>(hours:minutes)</small>
             <input type="text" name="hours" inputmode="decimal" placeholder="8:19" required></label>
+          <label>Unpaid break <small>(minutes)</small><input type="text" name="breakMinutes" inputmode="numeric" placeholder="0"></label>
           <label>Sales <input type="text" name="sales" inputmode="decimal" placeholder="0.00"></label>
         </div>
         <fieldset class="tips">
           <legend>Tips on the slip</legend>
           <label>Charge Tips <small>(card tips)</small><input type="text" name="chargeTips" inputmode="decimal" placeholder="0.00"></label>
           <label>Tipshare <input type="text" name="tipShare" inputmode="decimal" placeholder="0.00"></label>
-          <label>Declared Tips <small>(Charge Tips − Tipshare)</small><input type="text" name="declaredTips" inputmode="decimal" placeholder="0.00" required></label>
+          <label>Declared Tips <small>(Charge Tips − Tipshare)</small><input type="text" name="declaredTips" inputmode="decimal" placeholder="0.00"></label>
           <label id="carry-wrap" hidden>Carry Over Tips <small>(normally $0.00)</small><input type="text" name="carryOver" inputmode="decimal" placeholder="0.00"></label>
           <p id="tip-check" class="check"></p>
+          <label>Tip in <small>(tips other staff shared with you that aren't on the slip; usually empty)</small><input type="text" name="tipIn" inputmode="decimal" placeholder="0.00"></label>
         </fieldset>
         <details class="raw" id="raw-wrap" hidden><summary>What the phone read from the photo</summary><pre id="raw-text"></pre></details>
         <p class="error" id="slip-error"></p>
@@ -94,9 +99,15 @@
       </form>
 
       <form class="step" data-step="wage" id="form-wage" novalidate>
-        <h2>Hourly wage</h2>
+        <h2>Job &amp; wage</h2>
+        <div id="wage-jobs" class="job-pick-wrap"></div>
         <p class="hint" id="wage-hint"></p>
-        <label class="money-input">$<input type="text" name="wage" inputmode="decimal" placeholder="2.13" autocomplete="off"><span>/hr</span></label>
+        <label class="money-input">$<input type="text" name="wage" inputmode="decimal" placeholder="16.80" autocomplete="off"><span>/hr</span></label>
+        <div class="seg mult" id="mult">
+          <button type="button" data-mult="1">Normal</button>
+          <button type="button" data-mult="1.5">Overtime 1.5×</button>
+          <button type="button" data-mult="2">Double 2×</button>
+        </div>
         <label>Note <small>(optional)</small><input type="text" name="note" placeholder="e.g. double, patio, holiday"></label>
         <p class="error" id="wage-error"></p>
         <div class="nav"><button type="button" class="btn" data-action="back">Back</button><button type="submit" class="btn primary">Next</button></div>
@@ -123,21 +134,34 @@
       <ul id="day-shifts" class="shift-list"></ul>
     </section>
 
-    <!-- CHARTS -->
+    <!-- STATS: totals for a week / month / year / custom range, then simple charts -->
     <section id="view-charts" class="view" hidden>
       <div class="seg" id="period">
-        <button data-days="30">Last 30 days</button>
-        <button data-days="90">Last 90 days</button>
-        <button data-days="0">All time</button>
+        <button data-period="week">Week</button>
+        <button data-period="month">Month</button>
+        <button data-period="year">Year</button>
+        <button data-period="custom">Custom</button>
       </div>
+      <div class="month-nav period-nav" id="period-nav">
+        <button class="btn icon" data-action="prev-period" aria-label="Earlier">‹</button>
+        <h2 id="period-label"></h2>
+        <button class="btn icon" data-action="next-period" aria-label="Later">›</button>
+      </div>
+      <div class="grid2" id="custom-range" hidden>
+        <label>From <input type="date" id="range-from"></label>
+        <label>To <input type="date" id="range-to"></label>
+      </div>
+      <label class="job-filter">Job <select id="job-filter"></select></label>
+      <div id="totals" class="card"></div>
       <div id="charts"></div>
     </section>
 
     <!-- SETTINGS -->
     <section id="view-settings" class="view" hidden>
-      <h2>Hourly wage</h2>
-      <p class="hint">Your base pay per hour. New shifts start with this; you can still change it for one shift.</p>
-      <label class="money-input">$<input type="text" id="default-wage" inputmode="decimal" placeholder="2.13"><span>/hr</span></label>
+      <h2>Jobs</h2>
+      <p class="hint">Each job has its own hourly wage. New shifts start with the job you used last; you can switch it when adding a shift.</p>
+      <ul id="job-list" class="job-list"></ul>
+      <button class="btn" data-action="add-job">+ Add a job</button>
 
       <h2>Taxes &amp; what you keep</h2>
       <p class="hint">The app estimates taxes from the tax rules for an <b>Oregon, single</b> filer, so it works right away. Adding a paystub (optional) uses what your checks really take out instead.</p>
@@ -179,7 +203,7 @@
   <nav class="tabbar">
     <button data-view="home" class="active"><span>🏠</span>Home</button>
     <button data-view="calendar"><span>📅</span>Calendar</button>
-    <button data-view="charts"><span>📊</span>Charts</button>
+    <button data-view="charts"><span>📊</span>Stats</button>
     <button data-view="settings"><span>⚙️</span>Settings</button>
   </nav>
 

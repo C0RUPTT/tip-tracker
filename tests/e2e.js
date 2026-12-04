@@ -101,10 +101,10 @@ async function makeSlip(browser) {
   await page.click('text=Save shift');
 
   // ── wage is on the home screen and remembered ──
-  assert.equal(await page.inputValue('#home-wage'), '2.13');
-  await page.fill('#home-wage', '2.50');
-  await page.dispatchEvent('#home-wage', 'change');
-  assert.equal(await page.evaluate(() => Store.settings().wage), 2.5);
+  assert.equal(await page.inputValue('#home-jobs input[data-field=wage]'), '2.13');
+  await page.fill('#home-jobs input[data-field=wage]', '2.50');
+  await page.dispatchEvent('#home-jobs input[data-field=wage]', 'change');
+  assert.equal(await page.evaluate(() => Store.defaultJob().wage), 2.5);
 
   // ── manual flow ──
   await page.click('text=+ Add a shift');
@@ -159,12 +159,14 @@ async function makeSlip(browser) {
   await page.fill('#form-wage [name=wage]', '9.99');
   await page.click('#form-wage button[type=submit]');
   await page.click('text=Save shift');
-  assert.equal(await page.evaluate(() => Store.settings().wage), 2.13);
+  assert.equal(await page.evaluate(() => Store.defaultJob().wage), 2.13);
   await page.evaluate(() => { const s = Store.all().find(x => x.date === '2026-11-29'); s.wage = 2.13; Store.upsert(s); });
 
   // ── charts ──
-  await page.click('.tabbar >> text=Charts');
-  await page.click('#period >> text=All time');
+  await page.click('.tabbar >> text=Stats');
+  await page.click('#period >> text=Year');
+  assert.match(await page.textContent('#totals'), /\$338\.10/);   // 204.25 + 133.85
+  assert.match(await page.textContent('#totals'), /Card tips \(Charge Tips\)\s*\$374\.87/);
   const charts = await page.textContent('#charts');
   console.log('Chart takeaways:', await page.$$eval('.takeaway', els => els.map(e => e.textContent)));
   assert.match(charts, /Sundays pay you the most per hour/);
@@ -217,10 +219,10 @@ async function makeSlip(browser) {
   // ── several photos at once; the second is the same shift -> duplicate warning ──
   await page.evaluate(() => Store.eraseAll());
   await page.click('.tabbar >> text=Home');
-  assert.equal(await page.inputValue('#home-wage'), '', 'fresh start: no wage yet');
-  assert.match(await page.textContent('#home-deductions'), /Set your wage once/);
-  await page.fill('#home-wage', '2.13');
-  await page.dispatchEvent('#home-wage', 'change');
+  assert.equal(await page.inputValue('#home-jobs input[data-field=wage]'), '', 'fresh start: no wage yet');
+  assert.match(await page.textContent('#home-deductions'), /Set your hourly wage once/);
+  await page.fill('#home-jobs input[data-field=wage]', '2.13');
+  await page.dispatchEvent('#home-jobs input[data-field=wage]', 'change');
   await page.click('text=+ Add a shift');
   await page.setInputFiles('#photo-library', [path.join(__dirname, 'photos', 'photo-medium.jpg'), path.join(__dirname, 'photos', 'photo-hard.jpg')]);
   await page.waitForSelector('[data-step="slip"]:not([hidden])', { timeout: 120000 });
@@ -244,6 +246,51 @@ async function makeSlip(browser) {
   assert.match(await page.textContent('#toast'), /saved 1 of 2/);
   assert.equal(await page.evaluate(() => Store.all().length), 1);
 
+  // ── a second job (babysitting): own wage, no slip, no taxes taken out; stats filter by job ──
+  await page.click('.tabbar >> text=Settings');
+  await page.click('[data-action=add-job]');
+  const newJob = await page.evaluate(() => Store.jobs()[1].id);
+  await page.fill(`#job-list [data-job="${newJob}"][data-field=name]`, 'Babysitting');
+  await page.dispatchEvent(`#job-list [data-job="${newJob}"][data-field=name]`, 'change');
+  await page.fill(`#job-list [data-job="${newJob}"][data-field=wage]`, '22');
+  await page.dispatchEvent(`#job-list [data-job="${newJob}"][data-field=wage]`, 'change');
+  await page.uncheck(`#job-list [data-job="${newJob}"][data-field=payroll]`);
+  assert.deepEqual(await page.evaluate(id => Store.job(id), newJob), { id: newJob, name: 'Babysitting', wage: 22, payroll: false });
+  await page.screenshot({ path: path.join(OUT, '14-jobs.png'), fullPage: true });
+  await page.click('.tabbar >> text=Home');
+  assert.equal((await page.$$('#home-jobs input')).length, 2);
+  await page.click('text=+ Add a shift');
+  await page.click('#source-jobs >> text=Babysitting');
+  await page.click('text=Type it in');
+  await page.fill('#form-slip [name=date]', '2026-11-28');
+  await page.fill('#form-slip [name=hours]', '4:30');
+  await page.fill('#form-slip [name=breakMinutes]', '30');
+  await page.click('#form-slip button[type=submit]');            // no tips typed: fine for babysitting
+  await page.fill('#form-cash [name=cashTips]', '10');
+  await page.click('#form-cash button[type=submit]');
+  assert.equal(await page.inputValue('#form-wage [name=wage]'), '22'); // the job's own wage
+  await page.click('#mult >> text=Overtime 1.5×');
+  await page.click('#mult >> text=Normal');
+  await page.screenshot({ path: path.join(OUT, '15-job-wage.png') });
+  await page.click('#form-wage button[type=submit]');
+  const r3 = await page.textContent('#review');
+  assert.match(r3, /4h after a 30m break × \$22\.00/);
+  assert.match(r3, /Total pay\s*\$98\.00/);                   // 4h x 22 = 88 + 10 cash
+  assert.match(r3, /nothing is taken out/);
+  assert.match(r3, /You keep \(estimate\)\s*\$98\.00/);
+  await page.click('text=Save shift');
+  await page.click('.tabbar >> text=Stats');
+  await page.click('#period >> text=Year');
+  await page.selectOption('#job-filter', newJob);
+  assert.match(await page.textContent('#totals'), /\$98\.00/);
+  assert.match(await page.textContent('#totals'), /1 shift/);
+  await page.selectOption('#job-filter', 'all');
+  assert.match(await page.textContent('#totals'), /2 shifts/);
+  await page.click('#period >> text=Month');
+  await page.click('[data-action=prev-period]');
+  assert.match(await page.textContent('#period-label'), /November 2026/);
+  await page.screenshot({ path: path.join(OUT, '16-stats.png'), fullPage: true });
+
   // ── offline: service worker ──
   await page.reload();
   await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 });
@@ -252,6 +299,7 @@ async function makeSlip(browser) {
   assert.match(await page.textContent('#title'), /Tip Tracker/);
   await ctx.setOffline(false);
 
+  if (errors.length) console.log('PAGE ERRORS:', errors);
   assert.deepEqual(errors.filter(e => !/favicon/.test(e)), []);
   console.log('ALL E2E CHECKS PASSED');
   await browser.close();

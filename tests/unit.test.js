@@ -225,3 +225,33 @@ test('tax estimate from shifts: paced over at least 14 days, cash tips not count
   // with no shifts: only payroll taxes (7.65% + 0.6% + 0.1%)
   near(T.estimateFromShifts([], '2026-12-04').rate, 0.0835, 1e-9);
 });
+
+test('unpaid break, overtime and tip in', () => {
+  const s = { hours: 8.5, breakMinutes: 30, wage: 16.8, payMultiplier: 1.5, declaredTips: 100, cashTips: 10, tipIn: 15 };
+  const p = C.shiftPay(s);
+  assert.equal(p.hours, 8);                   // 8:30 minus 30 min break
+  assert.equal(p.wages, 201.6);               // 8 x 16.80 x 1.5
+  assert.equal(p.takeHomeTips, 125);          // 100 + 10 + 15
+  assert.equal(p.total, 326.6);
+  assert.equal(p.effectiveHourly, 40.83);
+  // taxes apply to wages + declared + tip in (not cash); none for a job outside payroll
+  assert.equal(C.afterDeductions(s, 0.1).deductions, 31.66);
+  const off = C.afterDeductions(s, 0.1, false);
+  assert.equal(off.deductions, 0);
+  assert.equal(off.kept, 326.6);
+});
+
+test('summarize: totals by kind, per-job payroll', () => {
+  const a = { jobId: 'r', hours: 8, wage: 16.8, chargeTips: 224.87, tipShare: 58.33, declaredTips: 166.54, cashTips: 20, sales: 1397.9 };
+  const b = { jobId: 'b', hours: 4, wage: 22, cashTips: 0 };
+  const t = C.summarize([a, b], 0.1, s => s.jobId === 'r');
+  assert.equal(t.count, 2);
+  assert.equal(t.hours, 12);
+  assert.equal(t.wages, 222.4);               // 134.40 + 88
+  assert.equal(t.chargeTips, 224.87);
+  assert.equal(t.tipShare, 58.33);
+  assert.equal(t.cash, 20);
+  assert.equal(t.total, 408.94);              // 222.40 + 166.54 + 20
+  // kept: restaurant 320.94 - 10% of (134.40 + 166.54) = 290.85; babysitting 88 untouched
+  assert.equal(t.kept, 378.85);
+});
