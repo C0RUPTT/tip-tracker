@@ -177,6 +177,15 @@ label > .money-box input { width: 100%; }
 .breakdown tr.kept td { font-weight: 800; font-size: 17px; color: var(--ok-ink); }
 .kept-line { margin-top: 4px; color: var(--ok-ink); }
 .kv.kept b { color: var(--ok-ink); }
+.source-pick { display: flex; gap: 8px; margin-top: 10px; }
+.source-pick button { flex: 1; min-height: 52px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; font-size: 15px; padding: 6px; }
+.source-pick button.active { border: 2px solid var(--accent); background: var(--accent-soft); font-weight: 700; }
+.source-pick button b { display: block; font-size: 18px; }
+#estimate-details summary { cursor: pointer; }
+#estimate-body table { width: 100%; border-collapse: collapse; font-size: 15px; margin: 8px 0; }
+#estimate-body td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+#estimate-body td:last-child { text-align: right; font-weight: 600; }
+#estimate-body tr.total td { font-weight: 800; }
 .pay-settings.needs-setup { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 label.inline-money > .money-box { display: inline-flex; margin-top: 0; }
 label.inline-money > .money-box input { width: 110px; }

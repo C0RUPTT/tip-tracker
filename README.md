@@ -6,13 +6,14 @@ A restaurant tip and pay tracker for iPhone, added to the home screen from Safar
 - **Photo reading:** Tesseract.js runs on the phone and is bundled in `vendor/tesseract`. It's free, works offline and never sends the photo anywhere.
 - **Slip parsing:** done in `js/parser.js`. To support a different layout or fix a label OCR keeps misreading, add a regex to `SLIP_FIELDS`.
 - **Several slips at once:** pick several photos; they're read in order in the background and reviewed one by one, with a warning for a shift that's already saved.
-- **Pay after deductions (optional):** enter paystubs (gross pay + total deductions) in Settings. Deduction rate = deductions ÷ gross; it's applied to wages + Declared Tips (cash not on the slip is kept in full). Shown as "You keep ≈" plus an "If I make $60…" calculator. This is an estimate: a refund or bill at tax time isn't included.
+- **What you keep after taxes:** by default it's estimated from the tax rules in `js/tax.js` (Oregon, single). That covers federal brackets with the "no tax on tips" deduction, Social Security and Medicare, Oregon income tax, Paid Leave Oregon and the transit tax, applied to yearly income projected from the shifts logged. Optionally, add paystubs (gross pay and total deductions) to use what the checks really take out; Settings lets you pick either source. **Update `TAX_TABLES` in `js/tax.js` every year.**
 - **Pay math:** in `js/calc.js`. Declared = Charge − Tipshare. Take-home = Declared + cash. Total = wages + take-home. Effective $/hr = total ÷ hours. Carry Over Tips is stored and flagged but never added.
 
 ## Files
 ```
 index.html  styles.css  manifest.webmanifest  sw.js (offline cache; bump VERSION when publishing changes)
 js/calc.js       pay math
+js/tax.js        tax estimate without a paystub (Oregon, single; yearly tables)
 js/parser.js     OCR text -> slip fields (edit SLIP_FIELDS to adjust)
 js/ocr.js        photo -> text (on device)
 js/store.js      on-phone storage, backup/restore, CSV

@@ -190,3 +190,38 @@ test('paycheck deductions: rate from paystubs, applied to wages + Declared Tips 
   assert.equal(sum.kept, 353.22);
   assert.equal(C.summarize([shift], null).kept, null);
 });
+
+// ── tax estimate without a paystub (Oregon, single, 2026 tables) ──
+const T = require('../js/tax.js');
+
+test('tax estimate: $40,000 a year, $36,000 of it tips', () => {
+  const e = T.yearlyTaxes(40000, 36000, 2026);
+  // federal: 40,000 - 16,100 - 25,000 (tips) < 0  -> $0
+  assert.equal(e.federal, 0);
+  near(e.fica, 3060, 0.01);                       // 7.65%
+  // Oregon: 40,000 - 25,000 - 0 - 2,910 = 12,090 -> 216.13 + 462.38 + 60.38 = 738.88 - 263 = 475.88
+  near(e.oregon, 475.875, 0.01);
+  near(e.paidLeave, 240, 0.01);
+  near(e.transit, 40, 0.01);
+  near(e.rate, (3060 + 475.875 + 240 + 40) / 40000, 1e-9); // about 9.5%
+});
+
+test('tax estimate: no tips means no tips deduction, federal brackets apply', () => {
+  const e = T.yearlyTaxes(50000, 0, 2026);
+  // 50,000 - 16,100 = 33,900 -> 1,240 + (33,900 - 12,400) x 12% = 1,240 + 2,580 = 3,820
+  near(e.federal, 3820, 0.01);
+  // Oregon: 50,000 - 3,820 - 2,910 = 43,270 -> 216.13 + 462.38 + 31,870 x 8.75% = 3,467.13 - 263 = 3,465.13 (rounded pieces)
+  near(e.oregon, 0.0475 * 4550 + 0.0675 * 6850 + 0.0875 * (43270 - 11400) - 263, 0.01);
+});
+
+test('tax estimate from shifts: paced over at least 14 days, cash tips not counted', () => {
+  const shifts = [{ date: '2026-12-01', declaredTips: 166.54, cashTips: 50, hours: 8 + 19 / 60, wage: 2.13 }];
+  const e = T.estimateFromShifts(shifts, '2026-12-04');
+  // one shift = 17.71 + 166.54 = 184.25 per 14 days -> x 365/14
+  near(e.income, 184.25 * 365 / 14, 0.01);
+  assert.equal(e.shiftsUsed, 1);
+  assert.equal(e.taxYear, 2026);
+  assert.ok(e.rate > 0.08 && e.rate < 0.12, String(e.rate));
+  // with no shifts: only payroll taxes (7.65% + 0.6% + 0.1%)
+  near(T.estimateFromShifts([], '2026-12-04').rate, 0.0835, 1e-9);
+});

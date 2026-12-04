@@ -139,11 +139,13 @@
       <p class="hint">Your base pay per hour. New shifts start with this; you can still change it for one shift.</p>
       <label class="money-input">$<input type="text" id="default-wage" inputmode="decimal" placeholder="2.13"><span>/hr</span></label>
 
-      <h2>Paycheck deductions</h2>
-      <p class="hint">See what you actually keep after taxes and other deductions. Grab a recent paystub and enter two numbers from it. The more paystubs you add, the better the estimate.</p>
+      <h2>Taxes &amp; what you keep</h2>
+      <p class="hint">The app estimates taxes from the tax rules for an <b>Oregon, single</b> filer, so it works right away. Adding a paystub (optional) uses what your checks really take out instead.</p>
       <div id="deduction-summary" class="card"></div>
+      <details class="card" id="estimate-details"><summary><b>How the tax estimate works</b></summary><div id="estimate-body"></div></details>
       <form id="form-stub" class="card" novalidate>
-        <h3>Add a paystub</h3>
+        <h3>Optional: add a paystub</h3>
+        <p class="hint small">Any recent paystub works, even one covering a week or two: the app only uses it to learn what share gets taken out.</p>
         <label>Pay date <input type="date" name="date"></label>
         <label>Gross pay <small>(total earnings before anything is taken out, tips included)</small>
           <span class="money-box">$<input type="text" name="gross" inputmode="decimal" placeholder="850.00"></span></label>
@@ -187,6 +189,7 @@
   <div id="toast" class="toast" hidden></div>
 
   <script src="js/calc.js"></script>
+  <script src="js/tax.js"></script>
   <script src="js/parser.js"></script>
   <script src="js/store.js"></script>
   <script src="js/ocr.js"></script>

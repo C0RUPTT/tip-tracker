@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -23,7 +23,15 @@
     h = h % 12 || 12;
     return h + ':' + String(m).padStart(2, '0') + ' ' + ap;
   }
-  const rate = () => C.deductionRate(Store.settings().paystubs);
+  /** Where the "what you keep" percentage comes from: the tax estimate, or the user's paystubs. */
+  function deductionInfo() {
+    const st = Store.settings();
+    const stubRate = C.deductionRate(st.paystubs);
+    const est = self.TipTax.estimateFromShifts(Store.all(), today());
+    const usePaystubs = stubRate !== null && st.deductionSource !== 'rules';
+    return { rate: usePaystubs ? stubRate : est.rate, source: usePaystubs ? 'paystubs' : 'rules', stubRate, est };
+  }
+  const rate = () => deductionInfo().rate;
   function toast(msg) {
     const t = $('#toast'); t.textContent = msg; t.hidden = false;
     clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2600);
@@ -80,10 +88,9 @@
     const w = $('#home-wage');
     if (document.activeElement !== w) w.value = st.wage != null ? Number(st.wage).toFixed(2) : '';
     $('#pay-settings').classList.toggle('needs-setup', st.wage == null);
-    const r = rate();
-    $('#home-deductions').innerHTML = r === null
-      ? (st.wage == null ? 'Set your wage once. New shifts start with it. ' : '') + 'Want to see what you keep after taxes? <a href="#" data-goto="settings">Add a paystub</a>.'
-      : `Paycheck deductions: <b>${C.percent(r)}</b>. If you make $60, you keep about <b>${C.money(C.keepFrom(60, r))}</b>. <a href="#" data-goto="settings">Change</a>`;
+    const info = deductionInfo(), r = info.rate;
+    $('#home-deductions').innerHTML = (st.wage == null ? '<b>Set your wage once. New shifts start with it.</b> ' : '') +
+      `Taxes ≈ <b>${C.percent(r)}</b> (${info.source === 'paystubs' ? 'from your paystubs' : 'estimate'}). If you make $60, you keep about <b>${C.money(C.keepFrom(60, r))}</b>. <a href="#" data-goto="settings">Details</a>`;
   }
   $('#home-wage').addEventListener('change', e => {
     const v = C.num(e.target.value);
@@ -247,10 +254,11 @@
   function breakdownHTML(s) {
     const p = C.shiftPay(s);
     const flags = C.shiftFlags(s);
-    const a = C.afterDeductions(s, rate());
+    const info = deductionInfo();
+    const a = C.afterDeductions(s, info.rate);
     return `
       <div class="hero"><div class="big-num">${C.money(p.total)}</div><div>total pay · <b>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly) + ' an hour'}</b></div>
-        ${a ? `<div class="kept-line">you keep about <b>${C.money(a.kept)}</b> after paycheck deductions</div>` : ''}</div>
+        ${a ? `<div class="kept-line">you keep about <b>${C.money(a.kept)}</b> after taxes</div>` : ''}</div>
       <table class="breakdown">
         <tr><td>Declared Tips <small>(Charge ${C.money(C.num(s.chargeTips) || 0)} − Tipshare ${C.money(C.num(s.tipShare) || 0)})</small></td><td>${C.money(p.declared)}</td></tr>
         <tr><td>+ Cash tips</td><td>${C.money(p.cash)}</td></tr>
@@ -258,11 +266,11 @@
         <tr><td>+ Wages <small>(${C.formatHoursLong(p.hours)} × ${C.money(C.num(s.wage) || 0)})</small></td><td>${C.money(p.wages)}</td></tr>
         <tr class="total"><td>= Total pay</td><td>${C.money(p.total)}</td></tr>
         <tr><td>÷ ${C.formatHoursLong(p.hours)} = Effective pay per hour</td><td>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly)}</td></tr>
-        ${a ? `<tr><td>− Paycheck deductions <small>(${C.percent(a.rate)} of wages + Declared Tips, ${C.money(a.taxed)})</small></td><td>−${C.money(a.deductions)}</td></tr>
+        ${a ? `<tr><td>− Taxes &amp; deductions <small>(${C.percent(a.rate)} of wages + Declared Tips, ${C.money(a.taxed)}; ${info.source === 'paystubs' ? 'from your paystubs' : 'tax estimate'})</small></td><td>−${C.money(a.deductions)}</td></tr>
         <tr class="kept"><td>= You keep (estimate)</td><td>${C.money(a.kept)}</td></tr>
         <tr><td>Kept per hour</td><td>${a.keptHourly === null ? '—' : C.money(a.keptHourly)}</td></tr>` : ''}
       </table>
-      ${a ? '' : '<p class="hint small">Want to see what you keep after taxes? Add a paystub in Settings.</p>'}
+
       ${flags.map(f => `<p class="notice warn">⚠️ ${esc(f)}</p>`).join('')}
       <div class="kv"><span>Date</span><b>${prettyDate(s.date, true)}</b></div>
       ${s.job ? `<div class="kv"><span>Job</span><b>${esc(s.job)}</b></div>` : ''}
@@ -440,13 +448,37 @@
   }
 
   function renderDeductions() {
-    const stubs = (Store.settings().paystubs || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-    const r = rate();
-    $('#deduction-summary').innerHTML = r === null
-      ? '<b>No paystubs yet.</b> Add one below to see what you keep after taxes.'
-      : `<div class="big-num">${C.percent(r)}</div>
-         <div>of your paycheck pay goes to deductions (from ${stubs.length} ${stubs.length === 1 ? 'paystub' : 'paystubs'}).</div>
-         <p class="hint small">Each shift's wages and Declared Tips are reduced by this much. Cash tips that aren't on your slip don't go through payroll, so they're counted in full. This is an estimate: a tax refund or bill at tax time isn't included.</p>`;
+    const st = Store.settings();
+    const stubs = (st.paystubs || []).slice().sort((x, y) => (y.date || '').localeCompare(x.date || ''));
+    const info = deductionInfo(), e = info.est;
+    let html = `<div class="big-num">${C.percent(info.rate)}</div>
+      <div>of your wages and Declared Tips goes to taxes, ${info.source === 'paystubs'
+        ? `based on <b>your paystubs</b> (${stubs.length}).`
+        : '<b>estimated from the tax rules</b> (Oregon, single).'}</div>`;
+    if (info.stubRate !== null) {
+      html += `<div class="source-pick">
+        <button data-action="use-source" data-source="rules" class="${info.source === 'rules' ? 'active' : ''}">Tax estimate<b>${C.percent(e.rate)}</b></button>
+        <button data-action="use-source" data-source="paystubs" class="${info.source === 'paystubs' ? 'active' : ''}">My paystubs<b>${C.percent(info.stubRate)}</b></button></div>`;
+      const gap = info.stubRate - e.rate;
+      if (gap > 0.02) html += `<p class="hint small">Your checks take out more than your taxes are likely to be. The extra usually comes back as a refund at tax time, so the tax estimate is closer to what you really keep over the year.</p>`;
+      else if (gap < -0.02) html += `<p class="hint small">Your checks take out less than the tax estimate, so you might owe a little at tax time.</p>`;
+    }
+    html += `<p class="hint small">Cash tips that aren't on your slip don't go through payroll, so they're counted in full. A refund or bill at tax time isn't included.</p>`;
+    $('#deduction-summary').innerHTML = html;
+
+    const row = (label, v) => `<tr><td>${label}</td><td>${C.money(v, { whole: true })}</td></tr>`;
+    $('#estimate-body').innerHTML = `
+      <p class="hint small">Based on the pace of your shifts${e.shiftsUsed ? ` (${e.shiftsUsed} in the last 90 days)` : ' (no shifts yet, so only payroll taxes show)'}: about <b>${C.money(e.income, { whole: true })} a year</b> in wages + Declared Tips. ${e.taxYear} tax figures.</p>
+      <table>
+        ${row('Social Security + Medicare (7.65%)', e.fica)}
+        ${row(`Federal income tax <small>(after the $${Math.round(e.tipsDeduction).toLocaleString()} “no tax on tips” deduction)</small>`, e.federal)}
+        ${row('Oregon income tax', e.oregon)}
+        ${row('Paid Leave Oregon (0.6%)', e.paidLeave)}
+        ${row('Oregon transit tax (0.1%)', e.transit)}
+        <tr class="total"><td>Total a year (${C.percent(e.rate)})</td><td>${C.money(e.total, { whole: true })}</td></tr>
+      </table>
+      <p class="hint small">The federal tips deduction covers up to $25,000 of tips a year (2025–2028); Oregon kept it for 2026. Not included: credits like the Earned Income Credit, which would make your taxes lower. An estimate, not tax advice.</p>`;
+
     $('#stub-list').innerHTML = stubs.map(p => `<li class="stub-row"><span>${p.date ? prettyDate(p.date) : 'Paystub'}: ${C.money(C.num(p.gross))} gross, ${C.money(C.num(p.deductions))} taken out <small>(${C.percent(C.num(p.deductions) / C.num(p.gross))})</small></span>
       <button data-action="del-stub" data-stub="${esc(p.id)}">Remove</button></li>`).join('');
     updateCalc();
@@ -455,9 +487,7 @@
   function updateCalc() {
     const r = rate();
     const amt = C.num($('#calc-amount').value);
-    $('#calc-result').textContent = r === null
-      ? 'Add a paystub above to see this.'
-      : amt === null ? 'Type an amount.'
+    $('#calc-result').textContent = amt === null ? 'Type an amount.'
       : `You'd keep about ${C.money(C.keepFrom(amt, r))}. About ${C.money(amt - C.keepFrom(amt, r))} goes to taxes and other deductions.`;
   }
   $('#calc-amount').addEventListener('input', updateCalc);
@@ -476,6 +506,7 @@
       date: fStub.date.value || today(), gross: C.round2(g), deductions: C.round2(d),
     });
     Store.setSetting('paystubs', stubs);
+    Store.setSetting('deductionSource', 'paystubs');
     fStub.reset();
     toast('Paystub added: ' + C.percent(d / g) + ' taken out');
     renderDeductions();
@@ -555,6 +586,9 @@
           Store.setSetting('lastBackup', new Date().toISOString()); renderSettings();
         }
         return;
+      case 'use-source':
+        Store.setSetting('deductionSource', t.dataset.source);
+        return renderDeductions();
       case 'del-stub':
         if (confirm('Remove this paystub?')) {
           Store.setSetting('paystubs', (Store.settings().paystubs || []).filter(p => p.id !== t.dataset.stub));

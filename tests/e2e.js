@@ -172,16 +172,26 @@ async function makeSlip(browser) {
 
   // ── paycheck deductions ──
   await page.click('.tabbar >> text=Settings');
-  assert.match(await page.textContent('#deduction-summary'), /No paystubs yet/);
+  // no paystub: the tax estimate is used right away
+  assert.match(await page.textContent('#deduction-summary'), /estimated from the tax rules/);
+  const estRate = await page.evaluate(() => TipTax.estimateFromShifts(Store.all(), TipCalc.toISODate(new Date())).rate);
+  assert.ok(estRate > 0.08 && estRate < 0.2, 'estimate ' + estRate);
+  await page.click('#estimate-details summary');
+  assert.match(await page.textContent('#estimate-body'), /no tax on tips/);
+  await page.screenshot({ path: path.join(OUT, '10a-tax-estimate.png'), fullPage: true });
   await page.fill('#form-stub [name=gross]', '1000');
   await page.fill('#form-stub [name=deductions]', '150');
   await page.click('#form-stub button[type=submit]');
-  assert.match(await page.textContent('#deduction-summary'), /15\.0%/);
+  assert.match(await page.textContent('#deduction-summary'), /15\.0%.*your paystubs/s);
+  // switch to the estimate and back
+  await page.click('[data-action=use-source][data-source=rules]');
+  assert.match(await page.textContent('#deduction-summary'), /estimated from the tax rules/);
+  await page.click('[data-action=use-source][data-source=paystubs]');
   await page.fill('#calc-amount', '60');
   assert.match(await page.textContent('#calc-result'), /keep about \$51\.00/);
   await page.screenshot({ path: path.join(OUT, '10-deductions.png'), fullPage: true });
   await page.click('.tabbar >> text=Home');
-  assert.match(await page.textContent('#home-deductions'), /15\.0%.*\$51\.00/);
+  assert.match(await page.textContent('#home-deductions'), /15\.0%.*paystubs.*\$51\.00/);
   assert.match(await page.textContent('#sum-month'), /You keep/);
   await page.screenshot({ path: path.join(OUT, '11-home-with-wage.png'), fullPage: true });
   await page.click('.tabbar >> text=Calendar');
