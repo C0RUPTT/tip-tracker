@@ -1,0 +1,437 @@
+/* app.js: screens and the add-a-shift flow. */
+(function () {
+  'use strict';
+  const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
+  const APP_VERSION = '1.0.0';
+  const $ = (sel, el = document) => el.querySelector(sel);
+  const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const today = () => C.toISODate(new Date());
+  const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  function prettyDate(iso, long) {
+    const d = C.parseISODate(iso);
+    return long
+      ? d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+      : WEEKDAY[d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate();
+  }
+  function prettyTime(t) {
+    if (!t) return '';
+    let [h, m] = t.split(':').map(Number);
+    const ap = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return h + ':' + String(m).padStart(2, '0') + ' ' + ap;
+  }
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2600);
+  }
+
+  // ── navigation ──────────────────────────────────────────────────────────
+  let current = 'home';
+  function show(view) {
+    current = view;
+    $$('.view').forEach(v => (v.hidden = v.id !== 'view-' + view));
+    $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    $('#title').textContent = { home: 'Tip Tracker', add: wiz.editing ? 'Edit shift' : 'Add a shift', calendar: 'Calendar', charts: 'Charts', settings: 'Backup & settings' }[view];
+    if (view === 'home') renderHome();
+    if (view === 'calendar') renderCalendar();
+    if (view === 'charts') renderCharts();
+    if (view === 'settings') renderSettings();
+    window.scrollTo(0, 0);
+  }
+
+  // ── home ────────────────────────────────────────────────────────────────
+  function sumCard(title, s) {
+    return `<h3>${title}</h3><div class="big-num">${C.money(s.total)}</div>
+      <div class="kv"><span>Tips</span><b>${C.money(s.tips)}</b></div>
+      <div class="kv"><span>Hours</span><b>${s.hours ? C.formatHoursLong(s.hours) : '0'}</b></div>
+      <div class="kv"><span>Per hour</span><b>${s.effectiveHourly === null ? '—' : C.money(s.effectiveHourly)}</b></div>`;
+  }
+  function shiftRow(s) {
+    const p = C.shiftPay(s);
+    const flag = C.shiftFlags(s).length ? ' <span class="flag" title="Needs a look">⚠️</span>' : '';
+    return `<li><button class="shift-row" data-id="${esc(s.id)}">
+      <span class="d">${prettyDate(s.date)}${flag}<small>${esc(s.job || '')} · ${C.formatHoursLong(p.hours)}</small></span>
+      <span class="m"><b>${C.money(p.total)}</b><small>${C.money(p.takeHomeTips)} tips · ${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly) + '/hr'}</small></span>
+    </button></li>`;
+  }
+  function renderHome() {
+    const all = Store.all();
+    const wk = C.weekStart(today());
+    const mo = today().slice(0, 7);
+    $('#sum-week').innerHTML = sumCard('This week', C.summarize(all.filter(s => s.date >= wk)));
+    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], C.summarize(all.filter(s => s.date.startsWith(mo))));
+    $('#recent').innerHTML = all.length ? all.slice(0, 7).map(shiftRow).join('') : '<li class="empty">No shifts yet. Tap “Add a shift” after work.</li>';
+    const last = Store.settings().lastBackup;
+    const days = last ? (Date.now() - new Date(last).getTime()) / 864e5 : Infinity;
+    const nag = $('#backup-nag');
+    nag.hidden = !(all.length >= 3 && days > 14);
+    nag.innerHTML = last ? `Last backup was ${Math.floor(days)} days ago. <a href="#" data-goto="settings">Save a backup</a>` : `You haven't saved a backup yet. <a href="#" data-goto="settings">Save one now</a> so your shifts are safe.`;
+  }
+
+  // ── add / edit wizard ──────────────────────────────────────────────────
+  const STEPS = ['source', 'slip', 'cash', 'wage', 'review'];
+  const STEP_NAMES = { source: 'Slip', slip: 'Check', cash: 'Cash', wage: 'Wage', review: 'Save' };
+  const wiz = { step: 'source', draft: {}, editing: false, declaredTouched: false, hoursTouched: false, ocr: null };
+  const fSlip = $('#form-slip'), fCash = $('#form-cash'), fWage = $('#form-wage');
+  const MONEY_FIELDS = ['sales', 'chargeTips', 'tipShare', 'declaredTips', 'carryOver'];
+
+  function startAdd(existing) {
+    wiz.editing = !!existing;
+    wiz.draft = existing ? Object.assign({}, existing) : { date: today() };
+    wiz.declaredTouched = !!existing;
+    wiz.hoursTouched = !!existing;
+    wiz.ocr = null;
+    $('#slip-thumb').hidden = true; $('#raw-wrap').hidden = true;
+    $$('#form-slip .needs, #form-slip .computed').forEach(el => el.classList.remove('needs', 'computed'));
+    $$('#form-slip .tag').forEach(el => el.remove());
+    fillSlipForm();
+    show('add');
+    goStep(existing ? 'slip' : 'source');
+  }
+
+  function goStep(step) {
+    wiz.step = step;
+    $$('#view-add .step').forEach(s => (s.hidden = s.dataset.step !== step));
+    const i = STEPS.indexOf(step);
+    $('#steps').innerHTML = STEPS.map((s, j) => `<li class="${j < i ? 'done' : j === i ? 'now' : ''}">${STEP_NAMES[s]}</li>`).join('');
+    if (step === 'cash') {
+      fCash.cashTips.value = wiz.draft.cashTips != null ? wiz.draft.cashTips : '';
+      $('#cash-error').textContent = '';
+      setTimeout(() => fCash.cashTips.focus(), 50);
+    }
+    if (step === 'wage') {
+      const w = wiz.draft.wage != null ? wiz.draft.wage : Store.settings().wage;
+      fWage.wage.value = w != null ? w : '';
+      fWage.note.value = wiz.draft.note || '';
+      $('#wage-hint').textContent = `Your base pay per hour for this shift (${C.formatHoursLong(wiz.draft.hours)} worked). We'll remember it for next time.`;
+      $('#wage-error').textContent = '';
+    }
+    if (step === 'review') renderReview();
+    window.scrollTo(0, 0);
+  }
+
+  function fillSlipForm() {
+    const d = wiz.draft;
+    fSlip.date.value = d.date || '';
+    fSlip.job.value = d.job || '';
+    fSlip.timeIn.value = d.timeIn || '';
+    fSlip.timeOut.value = d.timeOut || '';
+    fSlip.hours.value = d.hours != null ? C.formatHM(d.hours) : '';
+    for (const k of MONEY_FIELDS) fSlip[k].value = d[k] != null ? Number(d[k]).toFixed(2) : '';
+    $('#slip-error').textContent = '';
+    $('#slip-heading').textContent = wiz.editing ? 'Shift details' : 'Check the slip numbers';
+    $('#slip-hint').textContent = wiz.ocr
+      ? 'Read from your photo. Compare each number with the slip and fix anything that is wrong. Yellow boxes were not found.'
+      : (wiz.editing ? 'Change anything you need.' : 'Type the numbers from your clock-out slip. Leave a box empty if it is not on your slip.');
+    updateTipCheck();
+  }
+
+  function mark(name, cls, text) {
+    const input = fSlip[name];
+    const label = input.closest('label');
+    label.classList.add(cls);
+    const tag = document.createElement('span'); tag.className = 'tag ' + cls; tag.textContent = text;
+    label.insertBefore(tag, input);
+  }
+
+  function updateTipCheck() {
+    const c = C.num(fSlip.chargeTips.value), s = C.num(fSlip.tipShare.value), d = C.num(fSlip.declaredTips.value);
+    const el = $('#tip-check');
+    const chk = C.checkDeclared(c, s, d);
+    let html = '';
+    if (chk.status === 'ok') html = `✅ ${C.money(c)} − ${C.money(s || 0)} = ${C.money(d)}. Matches Declared Tips.`;
+    else if (chk.status === 'mismatch') html = `⚠️ ${C.money(c)} − ${C.money(s || 0)} = ${C.money(chk.expected)}, but Declared Tips is ${C.money(d)}. Check these three numbers. Take-home uses Declared Tips.`;
+    else html = 'Declared Tips fills itself in from Charge Tips − Tipshare.';
+    const carry = C.num(fSlip.carryOver.value);
+    if (carry) html += `<br>⚠️ Carry Over Tips is ${C.money(carry)}. It will be saved but not added to your take-home until we know how it works. Ask a manager what it means.`;
+    el.innerHTML = html;
+    el.className = 'check ' + (chk.status === 'mismatch' || carry ? 'warn' : chk.status === 'ok' ? 'ok' : '');
+  }
+
+  fSlip.addEventListener('input', e => {
+    const n = e.target.name;
+    if (n === 'declaredTips') wiz.declaredTouched = fSlip.declaredTips.value !== '';
+    if (n === 'hours') wiz.hoursTouched = fSlip.hours.value !== '';
+    if ((n === 'chargeTips' || n === 'tipShare') && !wiz.declaredTouched) {
+      const v = C.declaredFrom(fSlip.chargeTips.value, fSlip.tipShare.value);
+      fSlip.declaredTips.value = v === null ? '' : v.toFixed(2);
+    }
+    if ((n === 'timeIn' || n === 'timeOut') && !wiz.hoursTouched && fSlip.timeIn.value && fSlip.timeOut.value) {
+      const [h1, m1] = fSlip.timeIn.value.split(':').map(Number), [h2, m2] = fSlip.timeOut.value.split(':').map(Number);
+      let mins = h2 * 60 + m2 - (h1 * 60 + m1); if (mins <= 0) mins += 1440;
+      fSlip.hours.value = C.formatHM(mins / 60);
+    }
+    if (e.target.closest('label')) e.target.closest('label').classList.remove('needs');
+    updateTipCheck();
+  });
+
+  fSlip.addEventListener('submit', e => {
+    e.preventDefault();
+    const err = $('#slip-error');
+    const hours = C.parseHours(fSlip.hours.value);
+    if (!fSlip.date.value) return (err.textContent = 'Please enter the date of the shift.');
+    if (!hours || hours <= 0 || hours > 24) return (err.textContent = 'Please enter the hours worked, like 8:19 (8 hours 19 minutes).');
+    const money = {};
+    for (const k of MONEY_FIELDS) {
+      const raw = fSlip[k].value.trim();
+      const v = C.num(raw);
+      if (raw && v === null) return (err.textContent = `“${raw}” is not a dollar amount.`);
+      money[k] = v;
+    }
+    if (money.declaredTips === null && money.chargeTips !== null) money.declaredTips = C.declaredFrom(money.chargeTips, money.tipShare);
+    if (money.declaredTips === null) return (err.textContent = 'Please enter Declared Tips (or Charge Tips). Use 0 if there were none.');
+    Object.assign(wiz.draft, money, {
+      date: fSlip.date.value, job: fSlip.job.value.trim(), timeIn: fSlip.timeIn.value, timeOut: fSlip.timeOut.value, hours,
+    });
+    goStep('cash'); // ALWAYS ask for cash right after the card tips
+  });
+
+  fCash.addEventListener('submit', e => {
+    e.preventDefault();
+    const raw = fCash.cashTips.value.trim();
+    const v = C.num(raw);
+    if (raw === '' || v === null || v < 0) return ($('#cash-error').textContent = 'Please enter your cash tips. Enter 0 if none (or if they are already on the slip).');
+    wiz.draft.cashTips = C.round2(v);
+    goStep('wage');
+  });
+
+  fWage.addEventListener('submit', e => {
+    e.preventDefault();
+    const raw = fWage.wage.value.trim();
+    const v = C.num(raw);
+    if (raw === '' || v === null || v < 0) return ($('#wage-error').textContent = 'Please enter your hourly wage (for example 2.13).');
+    wiz.draft.wage = C.round2(v);
+    wiz.draft.note = fWage.note.value.trim();
+    goStep('review');
+  });
+
+  function breakdownHTML(s) {
+    const p = C.shiftPay(s);
+    const flags = C.shiftFlags(s);
+    return `
+      <div class="hero"><div class="big-num">${C.money(p.total)}</div><div>total pay · <b>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly) + ' an hour'}</b></div></div>
+      <table class="breakdown">
+        <tr><td>Declared Tips <small>(Charge ${C.money(C.num(s.chargeTips) || 0)} − Tipshare ${C.money(C.num(s.tipShare) || 0)})</small></td><td>${C.money(p.declared)}</td></tr>
+        <tr><td>+ Cash tips</td><td>${C.money(p.cash)}</td></tr>
+        <tr class="sub"><td>= Take-home tips</td><td>${C.money(p.takeHomeTips)}</td></tr>
+        <tr><td>+ Wages <small>(${C.formatHoursLong(p.hours)} × ${C.money(C.num(s.wage) || 0)})</small></td><td>${C.money(p.wages)}</td></tr>
+        <tr class="total"><td>= Total pay</td><td>${C.money(p.total)}</td></tr>
+        <tr><td>÷ ${C.formatHoursLong(p.hours)} = Effective pay per hour</td><td>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly)}</td></tr>
+      </table>
+      ${flags.map(f => `<p class="notice warn">⚠️ ${esc(f)}</p>`).join('')}
+      <div class="kv"><span>Date</span><b>${prettyDate(s.date, true)}</b></div>
+      ${s.job ? `<div class="kv"><span>Job</span><b>${esc(s.job)}</b></div>` : ''}
+      ${s.timeIn || s.timeOut ? `<div class="kv"><span>Time</span><b>${prettyTime(s.timeIn)} – ${prettyTime(s.timeOut)}</b></div>` : ''}
+      ${C.num(s.sales) !== null ? `<div class="kv"><span>Sales</span><b>${C.money(C.num(s.sales))}</b></div>` : ''}
+      ${C.num(s.carryOver) !== null ? `<div class="kv"><span>Carry Over Tips</span><b>${C.money(C.num(s.carryOver))}</b></div>` : ''}
+      ${s.note ? `<div class="kv"><span>Note</span><b>${esc(s.note)}</b></div>` : ''}`;
+  }
+
+  function renderReview() { $('#review').innerHTML = breakdownHTML(wiz.draft); }
+
+  function save() {
+    const s = Store.upsert(wiz.draft);
+    Store.setSetting('wage', s.wage);
+    toast(wiz.editing ? 'Shift updated' : 'Shift saved: ' + C.money(C.shiftPay(s).total));
+    calMonth = s.date.slice(0, 7); calDay = s.date;
+    wiz.editing = false;
+    show('home');
+  }
+
+  function back() {
+    const i = STEPS.indexOf(wiz.step);
+    if (i <= 0 || (wiz.editing && wiz.step === 'slip')) return show('home');
+    goStep(STEPS[i - 1]);
+  }
+
+  // ── photo reading ──────────────────────────────────────────────────────
+  async function handlePhoto(file) {
+    if (!file) return;
+    const box = $('#ocr-status'); box.hidden = false;
+    $('#ocr-msg').textContent = 'Getting the reader ready (first time can take ~20 seconds)…';
+    $('#ocr-bar').style.width = '5%';
+    const thumbURL = URL.createObjectURL(file);
+    try {
+      const res = await self.SlipOCR.readSlip(file, m => {
+        if (m.status === 'recognizing text') {
+          $('#ocr-msg').textContent = 'Reading the slip…';
+          $('#ocr-bar').style.width = Math.round(10 + m.progress * 90) + '%';
+        }
+      });
+      const parsed = P.parseSlip(res.text);
+      wiz.ocr = { text: res.text, parsed };
+      const f = parsed.fields;
+      Object.assign(wiz.draft, {
+        date: f.date || wiz.draft.date || today(),
+        job: f.job || '', timeIn: f.timeIn || '', timeOut: f.timeOut || '',
+        hours: f.hoursShift, hoursWeek: f.hoursWeek,
+        sales: f.sales, chargeTips: f.chargeTips, tipShare: f.tipShare, declaredTips: f.declaredTips, carryOver: f.carryOver,
+        source: 'photo',
+      });
+      wiz.declaredTouched = f.declaredTips !== null; wiz.hoursTouched = f.hoursShift !== null;
+      fillSlipForm();
+      const map = { hoursShift: 'hours' };
+      for (const k of parsed.missing) {
+        const name = map[k] || k;
+        if (fSlip[name] && k !== 'hoursWeek') mark(name, 'needs', 'not found');
+      }
+      for (const [k, how] of Object.entries(parsed.found)) if (how === 'computed' && fSlip[k]) mark(k, 'computed', 'worked out');
+      const img = $('#slip-thumb'); img.src = thumbURL; img.hidden = false;
+      $('#raw-text').textContent = res.text; $('#raw-wrap').hidden = false;
+      goStep('slip');
+    } catch (e) {
+      console.error(e);
+      toast('Could not read that photo. You can type the numbers instead.');
+      wiz.draft.source = 'manual';
+      fillSlipForm();
+      goStep('slip');
+    } finally {
+      box.hidden = true;
+      $('#photo-camera').value = ''; $('#photo-library').value = '';
+    }
+  }
+  $('#photo-camera').addEventListener('change', e => handlePhoto(e.target.files[0]));
+  $('#photo-library').addEventListener('change', e => handlePhoto(e.target.files[0]));
+
+  // ── calendar ───────────────────────────────────────────────────────────
+  let calMonth = today().slice(0, 7), calDay = today();
+  function renderCalendar() {
+    const [y, m] = calMonth.split('-').map(Number);
+    $('#month-label').textContent = MONTHS[m - 1] + ' ' + y;
+    const all = Store.all();
+    const inMonth = all.filter(s => s.date.startsWith(calMonth));
+    const sum = C.summarize(inMonth);
+    $('#month-summary').innerHTML = inMonth.length
+      ? `<b>${C.money(sum.total)}</b> earned · ${sum.count} ${sum.count === 1 ? 'shift' : 'shifts'} · ${C.formatHoursLong(sum.hours)} · <b>${C.money(sum.effectiveHourly)}/hr</b>`
+      : 'No shifts this month.';
+    const first = new Date(y, m - 1, 1);
+    const lead = (first.getDay() + 6) % 7;
+    const daysIn = new Date(y, m, 0).getDate();
+    let html = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div class="dow">${d}</div>`).join('');
+    for (let i = 0; i < lead; i++) html += '<div class="day blank"></div>';
+    for (let d = 1; d <= daysIn; d++) {
+      const iso = calMonth + '-' + String(d).padStart(2, '0');
+      const ds = inMonth.filter(s => s.date === iso);
+      const cls = ['day', ds.length ? 'worked' : '', iso === today() ? 'today' : '', iso === calDay ? 'sel' : ''].join(' ');
+      let inner = `<span class="n">${d}</span>`;
+      if (ds.length) {
+        const s = C.summarize(ds);
+        inner += `<span class="amt">${C.money(s.total, { whole: true })}</span><span class="rate">${C.money(s.effectiveHourly, { whole: true })}/h</span>`;
+      }
+      html += `<button class="${cls}" data-day="${iso}">${inner}</button>`;
+    }
+    $('#cal').innerHTML = html;
+    renderDay();
+  }
+  function renderDay() {
+    const ds = Store.all().filter(s => s.date === calDay);
+    $('#day-label').textContent = prettyDate(calDay, true);
+    $('#day-shifts').innerHTML = ds.length ? ds.map(shiftRow).join('') : '<li class="empty">No shift saved for this day.</li>';
+  }
+
+  // ── charts ─────────────────────────────────────────────────────────────
+  let chartDays = 90;
+  function renderCharts() {
+    $$('#period button').forEach(b => b.classList.toggle('active', Number(b.dataset.days) === chartDays));
+    self.TipCharts.render($('#charts'), Store.all(), chartDays);
+  }
+
+  // ── settings / backup ──────────────────────────────────────────────────
+  function renderSettings() {
+    const st = Store.settings();
+    $('#default-wage').value = st.wage != null ? st.wage : '';
+    const n = Store.all().length;
+    $('#backup-status').textContent = `${n} ${n === 1 ? 'shift' : 'shifts'} saved on this phone. ` +
+      (st.lastBackup ? 'Last backup: ' + new Date(st.lastBackup).toLocaleDateString() + '.' : 'No backup saved yet.');
+    $('#app-version').textContent = 'Tip Tracker ' + APP_VERSION;
+  }
+  async function shareOrDownload(name, type, text) {
+    const file = new File([text], name, { type });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: name }); return true; }
+      catch (e) { if (e.name === 'AbortError') return false; }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return true;
+  }
+  $('#default-wage').addEventListener('change', e => {
+    const v = C.num(e.target.value);
+    Store.setSetting('wage', v === null ? null : C.round2(v));
+    toast('Default wage saved');
+  });
+  $('#restore-file').addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const r = Store.importJSON(await f.text());
+      toast(`Restored: ${r.added} added, ${r.updated} updated`);
+      renderSettings();
+    } catch (err) { alert('Could not restore: ' + err.message); }
+    e.target.value = '';
+  });
+
+  // ── detail dialog ──────────────────────────────────────────────────────
+  let detailId = null;
+  function openDetail(id) {
+    const s = Store.get(id); if (!s) return;
+    detailId = id;
+    $('#detail-body').innerHTML = breakdownHTML(s);
+    const dlg = $('#detail');
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+  }
+  function closeDetail() { const d = $('#detail'); if (d.close) d.close(); else d.removeAttribute('open'); }
+
+  // ── one click handler for everything ───────────────────────────────────
+  document.addEventListener('click', async e => {
+    const t = e.target.closest('[data-action],[data-view],[data-day],[data-id],[data-goto],#period button');
+    if (!t) return;
+    if (t.dataset.goto) { e.preventDefault(); return show(t.dataset.goto); }
+    if (t.dataset.view) return show(t.dataset.view);
+    if (t.dataset.day) { calDay = t.dataset.day; return renderCalendar(); }
+    if (t.dataset.id) return openDetail(t.dataset.id);
+    if (t.dataset.days !== undefined) { chartDays = Number(t.dataset.days); return renderCharts(); }
+    switch (t.dataset.action) {
+      case 'add': return startAdd(null);
+      case 'manual': wiz.draft.source = 'manual'; wiz.ocr = null; fillSlipForm(); return goStep('slip');
+      case 'back': return back();
+      case 'cancel': wiz.editing = false; return show('home');
+      case 'cash-zero': fCash.cashTips.value = '0'; return fCash.requestSubmit ? fCash.requestSubmit() : fCash.dispatchEvent(new Event('submit', { cancelable: true }));
+      case 'save': return save();
+      case 'prev-month': case 'next-month': {
+        const [y, m] = calMonth.split('-').map(Number);
+        const d = new Date(y, m - 1 + (t.dataset.action === 'next-month' ? 1 : -1), 1);
+        calMonth = C.toISODate(d).slice(0, 7);
+        return renderCalendar();
+      }
+      case 'close': return closeDetail();
+      case 'edit': { closeDetail(); return startAdd(Store.get(detailId)); }
+      case 'delete':
+        if (confirm('Delete this shift? This cannot be undone.')) { Store.remove(detailId); closeDetail(); show(current); toast('Shift deleted'); }
+        return;
+      case 'backup':
+        if (await shareOrDownload('tip-tracker-backup-' + today() + '.json', 'application/json', Store.exportJSON())) {
+          Store.setSetting('lastBackup', new Date().toISOString()); renderSettings();
+        }
+        return;
+      case 'csv': return shareOrDownload('tip-tracker-' + today() + '.csv', 'text/csv', Store.exportCSV(C));
+      case 'erase':
+        if (confirm('Erase ALL shifts on this phone?') && confirm('Really erase everything? Save a backup first if you might want it.')) {
+          Store.eraseAll(); toast('All data erased'); renderSettings();
+        }
+        return;
+    }
+  });
+
+  // ── start ──────────────────────────────────────────────────────────────
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW failed', err));
+  }
+  show('home');
+  self.TipApp = { show, startAdd };
+})();

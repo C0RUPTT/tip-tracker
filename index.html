@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Tip Tracker</title>
+  <meta name="description" content="Track restaurant tips and pay per shift. Data stays on this phone.">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Tips">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar"><h1 id="title">Tip Tracker</h1></header>
+
+  <main>
+    <!-- HOME -->
+    <section id="view-home" class="view">
+      <button class="btn primary big" data-action="add">+ Add a shift</button>
+      <div id="backup-nag" class="notice" hidden></div>
+      <div class="cards">
+        <div class="card" id="sum-week"></div>
+        <div class="card" id="sum-month"></div>
+      </div>
+      <h2>Recent shifts</h2>
+      <ul id="recent" class="shift-list"></ul>
+    </section>
+
+    <!-- ADD / EDIT WIZARD -->
+    <section id="view-add" class="view" hidden>
+      <ol class="steps" id="steps"></ol>
+
+      <div class="step" data-step="source">
+        <h2>How do you want to add this shift?</h2>
+        <label class="btn primary big file-btn">📷 Take photo of clock-out slip
+          <input type="file" accept="image/*" capture="environment" id="photo-camera">
+        </label>
+        <label class="btn big file-btn">🖼️ Choose a photo
+          <input type="file" accept="image/*" id="photo-library">
+        </label>
+        <button class="btn big" data-action="manual">⌨️ Type it in</button>
+        <p class="hint">Photo tip: lay the slip flat, fill the screen with it, good light, no shadows. The photo is read on this phone and is not saved.</p>
+        <div id="ocr-status" class="ocr-status" hidden>
+          <div class="spinner"></div><span id="ocr-msg">Reading slip…</span>
+          <div class="bar"><div id="ocr-bar"></div></div>
+        </div>
+      </div>
+
+      <form class="step" data-step="slip" id="form-slip" novalidate>
+        <h2 id="slip-heading">Check the slip numbers</h2>
+        <p class="hint" id="slip-hint"></p>
+        <img id="slip-thumb" class="thumb" alt="Your slip photo" hidden>
+        <div class="grid2">
+          <label>Date <input type="date" name="date" required></label>
+          <label>Job <input type="text" name="job" placeholder="TP Server" autocomplete="off"></label>
+          <label>Time in <input type="time" name="timeIn"></label>
+          <label>Time out <input type="time" name="timeOut"></label>
+          <label>Hours this shift <small>(hours:minutes)</small>
+            <input type="text" name="hours" inputmode="decimal" placeholder="8:19" required></label>
+          <label>Sales <input type="text" name="sales" inputmode="decimal" placeholder="0.00"></label>
+        </div>
+        <fieldset class="tips">
+          <legend>Tips on the slip</legend>
+          <label>Charge Tips <small>(card tips)</small><input type="text" name="chargeTips" inputmode="decimal" placeholder="0.00"></label>
+          <label>Tipshare <input type="text" name="tipShare" inputmode="decimal" placeholder="0.00"></label>
+          <label>Declared Tips <small>(Charge Tips − Tipshare)</small><input type="text" name="declaredTips" inputmode="decimal" placeholder="0.00" required></label>
+          <label>Carry Over Tips <input type="text" name="carryOver" inputmode="decimal" placeholder="0.00"></label>
+          <p id="tip-check" class="check"></p>
+        </fieldset>
+        <details class="raw" id="raw-wrap" hidden><summary>What the phone read from the photo</summary><pre id="raw-text"></pre></details>
+        <p class="error" id="slip-error"></p>
+        <div class="nav"><button type="button" class="btn" data-action="back">Back</button><button type="submit" class="btn primary">Looks right → Next</button></div>
+      </form>
+
+      <form class="step" data-step="cash" id="form-cash" novalidate>
+        <h2>Cash tips</h2>
+        <p class="lead">Did you get any <b>cash tips</b> that are <b>not</b> on the slip?</p>
+        <p class="hint">Enter <b>0</b> if you had none, or if they're already included on the slip.</p>
+        <label class="money-input">$<input type="text" name="cashTips" inputmode="decimal" placeholder="0.00" autocomplete="off"></label>
+        <button type="button" class="btn big" data-action="cash-zero">No extra cash ($0)</button>
+        <p class="error" id="cash-error"></p>
+        <div class="nav"><button type="button" class="btn" data-action="back">Back</button><button type="submit" class="btn primary">Next</button></div>
+      </form>
+
+      <form class="step" data-step="wage" id="form-wage" novalidate>
+        <h2>Hourly wage</h2>
+        <p class="hint" id="wage-hint"></p>
+        <label class="money-input">$<input type="text" name="wage" inputmode="decimal" placeholder="2.13" autocomplete="off"><span>/hr</span></label>
+        <label>Note <small>(optional)</small><input type="text" name="note" placeholder="e.g. double, patio, holiday"></label>
+        <p class="error" id="wage-error"></p>
+        <div class="nav"><button type="button" class="btn" data-action="back">Back</button><button type="submit" class="btn primary">Next</button></div>
+      </form>
+
+      <div class="step" data-step="review">
+        <h2>This shift</h2>
+        <div id="review"></div>
+        <div class="nav"><button type="button" class="btn" data-action="back">Back</button><button type="button" class="btn primary" data-action="save">Save shift</button></div>
+      </div>
+      <button class="btn link" data-action="cancel">Cancel</button>
+    </section>
+
+    <!-- CALENDAR -->
+    <section id="view-calendar" class="view" hidden>
+      <div class="month-nav">
+        <button class="btn icon" data-action="prev-month" aria-label="Previous month">‹</button>
+        <h2 id="month-label"></h2>
+        <button class="btn icon" data-action="next-month" aria-label="Next month">›</button>
+      </div>
+      <div id="month-summary" class="month-summary"></div>
+      <div class="cal" id="cal"></div>
+      <h3 id="day-label"></h3>
+      <ul id="day-shifts" class="shift-list"></ul>
+    </section>
+
+    <!-- CHARTS -->
+    <section id="view-charts" class="view" hidden>
+      <div class="seg" id="period">
+        <button data-days="30">Last 30 days</button>
+        <button data-days="90">Last 90 days</button>
+        <button data-days="0">All time</button>
+      </div>
+      <div id="charts"></div>
+    </section>
+
+    <!-- BACKUP / SETTINGS -->
+    <section id="view-settings" class="view" hidden>
+      <h2>Your data</h2>
+      <p class="hint">Everything is stored only on this phone. Nobody else, including your partner, can see it. Save a backup now and then (to Files, iCloud Drive or email it to yourself) in case the phone is lost or the app is deleted.</p>
+      <p id="backup-status" class="hint"></p>
+      <button class="btn primary big" data-action="backup">Save backup file</button>
+      <button class="btn big" data-action="csv">Export spreadsheet (CSV)</button>
+      <label class="btn big file-btn">Restore from a backup file
+        <input type="file" accept="application/json,.json" id="restore-file">
+      </label>
+      <h2>Default hourly wage</h2>
+      <label class="money-input">$<input type="text" id="default-wage" inputmode="decimal" placeholder="2.13"><span>/hr</span></label>
+      <h2>Danger zone</h2>
+      <button class="btn danger" data-action="erase">Erase all data on this phone</button>
+      <p class="hint small" id="app-version"></p>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button data-view="home" class="active"><span>🏠</span>Home</button>
+    <button data-view="calendar"><span>📅</span>Calendar</button>
+    <button data-view="charts"><span>📊</span>Charts</button>
+    <button data-view="settings"><span>💾</span>Backup</button>
+  </nav>
+
+  <dialog id="detail"><div id="detail-body"></div>
+    <div class="nav"><button class="btn danger" data-action="delete">Delete</button><button class="btn" data-action="edit">Edit</button><button class="btn primary" data-action="close">Close</button></div>
+  </dialog>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="js/calc.js"></script>
+  <script src="js/parser.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/ocr.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

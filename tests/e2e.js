@@ -1,0 +1,167 @@
+/*
+ * End-to-end test on an emulated iPhone.
+ *   1. Draws a fake "Employee Clock Out" slip (same numbers as the real one, no real name),
+ *      photographs-ish it (slight tilt, grey paper, noise) and saves tests/sample-slip.png
+ *   2. Opens the app, adds a shift FROM THE PHOTO (real on-device OCR), checks every value
+ *   3. Adds a shift by typing, checks the cash step can't be skipped, checks math, calendar, charts, backup
+ * Run:  python3 -m http.server 8765 &   then   node tests/e2e.js   (from the tip-tracker folder)
+ */
+const { chromium, devices } = require('playwright');
+const path = require('path');
+const fs = require('fs');
+const assert = require('assert/strict');
+
+const URL_ = process.env.APP_URL || 'http://localhost:8765/index.html';
+const OUT = path.join(__dirname, 'screenshots');
+fs.mkdirSync(OUT, { recursive: true });
+
+const SLIP_HTML = `<html><body style="margin:0;background:#8a8f8c;display:flex;justify-content:center;padding:40px">
+<div id="slip" style="width:380px;background:#f3f1ea;padding:26px 22px;font:21px/1.45 'DejaVu Sans Mono','Courier New',monospace;color:#2b2b2b;
+  transform:rotate(-1.2deg);box-shadow:0 6px 18px rgba(0,0,0,.35);filter:contrast(.92) blur(.35px)">
+<div style="text-align:center;font-weight:bold">Employee Clock Out</div>
+<div style="text-align:center">Unit # 28</div>
+<div style="text-align:center">11/29/2026  07:48 PM</div>
+<div style="text-align:center">SAMPLE SERVER</div><br>
+Job: TP Server<br>
+Time in: 11:29 AM<br>
+Time out: 7:48 PM<br>
+Hours this shift: 08:19<br>
+Hours this week: 22:10<br><br>
+Sales:            $1,397.90<br>
+Tipshare:            $58.33<br>
+Carry Over Tips:      $0.00<br>
+Declared Tips:      $166.54<br>
+Charge Tips:        $224.87<br><br>
+<div style="text-align:center">*** TIP TRACKING ***</div>
+<div style="text-align:center">**************************</div>
+<div style="font-size:16px">Please verify your hours. You are required to report 100% of your tips.</div>
+</div></body></html>`;
+
+async function makeSlip(browser) {
+  const p = await browser.newPage({ viewport: { width: 470, height: 860 }, deviceScaleFactor: 2 });
+  await p.setContent(SLIP_HTML);
+  const file = path.join(__dirname, 'sample-slip.png');
+  await p.screenshot({ path: file, fullPage: true });
+  await p.close();
+  return file;
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const slip = await makeSlip(browser);
+  const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('dialog', d => d.accept());
+
+  await page.goto(URL_);
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.screenshot({ path: path.join(OUT, '1-home-empty.png') });
+
+  // ── photo flow ──
+  await page.click('text=+ Add a shift');
+  await page.setInputFiles('#photo-library', slip);
+  await page.waitForSelector('[data-step="slip"]:not([hidden])', { timeout: 120000 });
+  const v = async n => page.inputValue(`#form-slip [name="${n}"]`);
+  const got = {
+    date: await v('date'), job: await v('job'), timeIn: await v('timeIn'), timeOut: await v('timeOut'), hours: await v('hours'),
+    sales: await v('sales'), chargeTips: await v('chargeTips'), tipShare: await v('tipShare'), declaredTips: await v('declaredTips'), carryOver: await v('carryOver'),
+  };
+  console.log('OCR read:', got);
+  console.log('Raw OCR text:\n' + await page.textContent('#raw-text'));
+  assert.deepEqual(got, {
+    date: '2026-11-29', job: 'TP Server', timeIn: '11:29', timeOut: '19:48', hours: '8:19',
+    sales: '1397.90', chargeTips: '224.87', tipShare: '58.33', declaredTips: '166.54', carryOver: '0.00',
+  });
+  assert.match(await page.textContent('#tip-check'), /Matches Declared Tips/);
+  await page.screenshot({ path: path.join(OUT, '2-slip-read.png'), fullPage: true });
+
+  await page.click('#form-slip button[type=submit]');
+  // cash is ALWAYS asked next and cannot be left blank
+  await page.waitForSelector('[data-step="cash"]:not([hidden])');
+  await page.click('#form-cash button[type=submit]');
+  assert.match(await page.textContent('#cash-error'), /Enter 0/);
+  await page.screenshot({ path: path.join(OUT, '3-cash.png') });
+  await page.fill('#form-cash [name=cashTips]', '20');
+  await page.click('#form-cash button[type=submit]');
+  await page.fill('#form-wage [name=wage]', '2.13');
+  await page.click('#form-wage button[type=submit]');
+  const review = await page.textContent('#review');
+  // take-home = 166.54 + 20 = 186.54 ; wages = 8.3167 * 2.13 = 17.71 ; total 204.25 ; /8.3167 = 24.56
+  assert.match(review, /Take-home tips\s*\$186\.54/);
+  assert.match(review, /\$17\.71/);
+  assert.match(review, /Total pay\s*\$204\.25/);
+  assert.match(review, /\$24\.56/);
+  await page.screenshot({ path: path.join(OUT, '4-review.png'), fullPage: true });
+  await page.click('text=Save shift');
+
+  // ── manual flow, with carry over to check the flag ──
+  await page.click('text=+ Add a shift');
+  await page.click('text=Type it in');
+  await page.fill('#form-slip [name=date]', '2026-11-27');
+  await page.fill('#form-slip [name=timeIn]', '16:00');
+  await page.fill('#form-slip [name=timeOut]', '22:30');
+  assert.equal(await v('hours'), '6:30');
+  await page.fill('#form-slip [name=chargeTips]', '150');
+  await page.fill('#form-slip [name=tipShare]', '30');
+  assert.equal(await v('declaredTips'), '120.00');
+  await page.fill('#form-slip [name=carryOver]', '5');
+  assert.match(await page.textContent('#tip-check'), /Carry Over Tips is \$5\.00/);
+  await page.click('#form-slip button[type=submit]');
+  await page.click('text=No extra cash ($0)');
+  assert.equal(await page.inputValue('#form-wage [name=wage]'), '2.13'); // remembered
+  await page.click('#form-wage button[type=submit]');
+  const r2 = await page.textContent('#review');
+  assert.match(r2, /Take-home tips\s*\$120\.00/);  // carry over NOT added
+  assert.match(r2, /Carry Over Tips is \$5\.00/);
+  await page.click('text=Save shift');
+  await page.screenshot({ path: path.join(OUT, '5-home.png'), fullPage: true });
+
+  // ── calendar ──
+  await page.click('.tabbar >> text=Calendar');
+  await page.evaluate(() => { document.querySelector('[data-action=prev-month]'); });
+  const label = await page.textContent('#month-label');
+  if (!/November 2026/.test(label)) await page.click('[data-action=prev-month]');
+  await page.click('[data-day="2026-11-29"]');
+  assert.match(await page.textContent('#month-summary'), /2 shifts/);
+  assert.match(await page.textContent('[data-day="2026-11-29"]'), /\$204/);
+  await page.screenshot({ path: path.join(OUT, '6-calendar.png'), fullPage: true });
+  await page.click('#day-shifts .shift-row');
+  assert.match(await page.textContent('#detail-body'), /\$204\.25/);
+  await page.screenshot({ path: path.join(OUT, '7-detail.png') });
+  await page.click('#detail [data-action=close]');
+
+  // ── charts ──
+  await page.click('.tabbar >> text=Charts');
+  await page.click('#period >> text=All time');
+  const charts = await page.textContent('#charts');
+  console.log('Chart takeaways:', await page.$$eval('.takeaway', els => els.map(e => e.textContent)));
+  assert.match(charts, /Sundays pay you the most per hour/);
+  await page.screenshot({ path: path.join(OUT, '8-charts.png'), fullPage: true });
+
+  // ── backup round trip ──
+  await page.click('.tabbar >> text=Backup');
+  const backup = await page.evaluate(() => Store.exportJSON());
+  const csv = await page.evaluate(() => Store.exportCSV(TipCalc));
+  assert.equal(csv.trim().split('\n').length, 3);
+  assert.ok(!/SAMPLE SERVER/.test(backup), 'employee name must never be stored');
+  await page.evaluate(() => Store.eraseAll());
+  const restored = await page.evaluate(b => Store.importJSON(b), backup);
+  assert.equal(restored.added, 2);
+  await page.screenshot({ path: path.join(OUT, '9-backup.png'), fullPage: true });
+
+  // ── offline: service worker ──
+  await page.reload();
+  await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 });
+  await ctx.setOffline(true);
+  await page.reload();
+  assert.match(await page.textContent('#title'), /Tip Tracker/);
+  await ctx.setOffline(false);
+
+  assert.deepEqual(errors.filter(e => !/favicon/.test(e)), []);
+  console.log('ALL E2E CHECKS PASSED');
+  await browser.close();
+})().catch(e => { console.error(e); process.exit(1); });
