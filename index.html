@@ -22,6 +22,10 @@
     <!-- HOME -->
     <section id="view-home" class="view">
       <button class="btn primary big" data-action="add">+ Add a shift</button>
+      <div class="card pay-settings" id="pay-settings">
+        <label class="inline-money">Hourly wage <span class="money-box">$<input type="text" id="home-wage" inputmode="decimal" placeholder="2.13" autocomplete="off"></span><span class="unit">/hr</span></label>
+        <div id="home-deductions" class="hint small"></div>
+      </div>
       <div id="backup-nag" class="notice" hidden></div>
       <div class="cards">
         <div class="card" id="sum-week"></div>
@@ -33,6 +37,7 @@
 
     <!-- ADD / EDIT WIZARD -->
     <section id="view-add" class="view" hidden>
+      <p id="batch-info" class="batch" hidden></p>
       <ol class="steps" id="steps"></ol>
 
       <div class="step" data-step="source">
@@ -40,10 +45,11 @@
         <label class="btn primary big file-btn">📷 Take photo of clock-out slip
           <input type="file" accept="image/*" capture="environment" id="photo-camera">
         </label>
-        <label class="btn big file-btn">🖼️ Choose a photo
-          <input type="file" accept="image/*" id="photo-library">
+        <label class="btn big file-btn">🖼️ Choose photos (one or several slips)
+          <input type="file" accept="image/*" id="photo-library" multiple>
         </label>
         <button class="btn big" data-action="manual">⌨️ Type it in</button>
+        <p class="hint">Behind on slips? Pick several photos at once and go through them one by one.</p>
         <p class="hint">Photo tip: lay the slip flat, fill the screen with it, good light, no shadows. The photo is read on this phone and is not saved.</p>
         <div id="ocr-status" class="ocr-status" hidden>
           <div class="spinner"></div><span id="ocr-msg">Reading slip…</span>
@@ -101,7 +107,7 @@
         <div id="review"></div>
         <div class="nav"><button type="button" class="btn" data-action="back">Back</button><button type="button" class="btn primary" data-action="save">Save shift</button></div>
       </div>
-      <button class="btn link" data-action="cancel">Cancel</button>
+      <button class="btn link" data-action="cancel" id="cancel-btn">Cancel</button>
     </section>
 
     <!-- CALENDAR -->
@@ -127,9 +133,34 @@
       <div id="charts"></div>
     </section>
 
-    <!-- BACKUP / SETTINGS -->
+    <!-- SETTINGS -->
     <section id="view-settings" class="view" hidden>
-      <h2>Your data</h2>
+      <h2>Hourly wage</h2>
+      <p class="hint">Your base pay per hour. New shifts start with this; you can still change it for one shift.</p>
+      <label class="money-input">$<input type="text" id="default-wage" inputmode="decimal" placeholder="2.13"><span>/hr</span></label>
+
+      <h2>Paycheck deductions</h2>
+      <p class="hint">See what you actually keep after taxes and other deductions. Grab a recent paystub and enter two numbers from it. The more paystubs you add, the better the estimate.</p>
+      <div id="deduction-summary" class="card"></div>
+      <form id="form-stub" class="card" novalidate>
+        <h3>Add a paystub</h3>
+        <label>Pay date <input type="date" name="date"></label>
+        <label>Gross pay <small>(total earnings before anything is taken out, tips included)</small>
+          <span class="money-box">$<input type="text" name="gross" inputmode="decimal" placeholder="850.00"></span></label>
+        <label>Total deductions <small>(everything taken out: federal, Social Security, Medicare, state, insurance…)</small>
+          <span class="money-box">$<input type="text" name="deductions" inputmode="decimal" placeholder="140.00"></span></label>
+        <p class="hint small">No “total deductions” line? Add up the tax and deduction lines. Don't count lines like “tips paid out” or “cash tips”; those aren't deductions, they're tips you already got.</p>
+        <p class="error" id="stub-error"></p>
+        <button type="submit" class="btn primary">Add paystub</button>
+      </form>
+      <ul id="stub-list" class="shift-list"></ul>
+      <div class="card" id="keep-calc">
+        <h3>Quick check</h3>
+        <label class="inline-money">If I make <span class="money-box">$<input type="text" id="calc-amount" inputmode="decimal" value="60"></span></label>
+        <p id="calc-result" class="takeaway"></p>
+      </div>
+
+      <h2>Backup</h2>
       <p class="hint">Everything is stored only on this phone. Nobody else, including your partner, can see it. Save a backup now and then (to Files, iCloud Drive or email it to yourself) in case the phone is lost or the app is deleted.</p>
       <p id="backup-status" class="hint"></p>
       <button class="btn primary big" data-action="backup">Save backup file</button>
@@ -137,8 +168,6 @@
       <label class="btn big file-btn">Restore from a backup file
         <input type="file" accept="application/json,.json" id="restore-file">
       </label>
-      <h2>Default hourly wage</h2>
-      <label class="money-input">$<input type="text" id="default-wage" inputmode="decimal" placeholder="2.13"><span>/hr</span></label>
       <h2>Danger zone</h2>
       <button class="btn danger" data-action="erase">Erase all data on this phone</button>
       <p class="hint small" id="app-version"></p>
@@ -149,7 +178,7 @@
     <button data-view="home" class="active"><span>🏠</span>Home</button>
     <button data-view="calendar"><span>📅</span>Calendar</button>
     <button data-view="charts"><span>📊</span>Charts</button>
-    <button data-view="settings"><span>💾</span>Backup</button>
+    <button data-view="settings"><span>⚙️</span>Settings</button>
   </nav>
 
   <dialog id="detail"><div id="detail-body"></div>

@@ -54,7 +54,8 @@ async function makeSlip(browser) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  page.on('dialog', d => d.accept());
+  const dialogs = []; let answer = true;
+  page.on('dialog', d => { dialogs.push(d.message()); answer ? d.accept() : d.dismiss(); });
 
   await page.goto(URL_);
   await page.evaluate(() => localStorage.clear());
@@ -99,7 +100,13 @@ async function makeSlip(browser) {
   await page.screenshot({ path: path.join(OUT, '4-review.png'), fullPage: true });
   await page.click('text=Save shift');
 
-  // ── manual flow, with carry over to check the flag ──
+  // ── wage is on the home screen and remembered ──
+  assert.equal(await page.inputValue('#home-wage'), '2.13');
+  await page.fill('#home-wage', '2.50');
+  await page.dispatchEvent('#home-wage', 'change');
+  assert.equal(await page.evaluate(() => Store.settings().wage), 2.5);
+
+  // ── manual flow ──
   await page.click('text=+ Add a shift');
   await page.click('text=Type it in');
   await page.fill('#form-slip [name=date]', '2026-11-27');
@@ -112,7 +119,8 @@ async function makeSlip(browser) {
   assert.equal(await page.isVisible('#carry-wrap'), false);
   await page.click('#form-slip button[type=submit]');
   await page.click('text=No extra cash ($0)');
-  assert.equal(await page.inputValue('#form-wage [name=wage]'), '2.13'); // remembered
+  assert.equal(await page.inputValue('#form-wage [name=wage]'), '2.5'); // from the home screen
+  await page.fill('#form-wage [name=wage]', '2.13');
   await page.click('#form-wage button[type=submit]');
   const r2 = await page.textContent('#review');
   assert.match(r2, /Take-home tips\s*\$120\.00/);  // carry over NOT added
@@ -143,6 +151,17 @@ async function makeSlip(browser) {
   await page.screenshot({ path: path.join(OUT, '7-detail.png') });
   await page.click('#detail [data-action=close]');
 
+  // editing an old shift with a different wage does NOT change the remembered wage
+  await page.click('#day-shifts .shift-row');
+  await page.click('#detail [data-action=edit]');
+  await page.click('#form-slip button[type=submit]');
+  await page.click('#form-cash button[type=submit]');
+  await page.fill('#form-wage [name=wage]', '9.99');
+  await page.click('#form-wage button[type=submit]');
+  await page.click('text=Save shift');
+  assert.equal(await page.evaluate(() => Store.settings().wage), 2.13);
+  await page.evaluate(() => { const s = Store.all().find(x => x.date === '2026-11-29'); s.wage = 2.13; Store.upsert(s); });
+
   // ── charts ──
   await page.click('.tabbar >> text=Charts');
   await page.click('#period >> text=All time');
@@ -151,8 +170,30 @@ async function makeSlip(browser) {
   assert.match(charts, /Sundays pay you the most per hour/);
   await page.screenshot({ path: path.join(OUT, '8-charts.png'), fullPage: true });
 
+  // ── paycheck deductions ──
+  await page.click('.tabbar >> text=Settings');
+  assert.match(await page.textContent('#deduction-summary'), /No paystubs yet/);
+  await page.fill('#form-stub [name=gross]', '1000');
+  await page.fill('#form-stub [name=deductions]', '150');
+  await page.click('#form-stub button[type=submit]');
+  assert.match(await page.textContent('#deduction-summary'), /15\.0%/);
+  await page.fill('#calc-amount', '60');
+  assert.match(await page.textContent('#calc-result'), /keep about \$51\.00/);
+  await page.screenshot({ path: path.join(OUT, '10-deductions.png'), fullPage: true });
+  await page.click('.tabbar >> text=Home');
+  assert.match(await page.textContent('#home-deductions'), /15\.0%.*\$51\.00/);
+  assert.match(await page.textContent('#sum-month'), /You keep/);
+  await page.screenshot({ path: path.join(OUT, '11-home-with-wage.png'), fullPage: true });
+  await page.click('.tabbar >> text=Calendar');
+  await page.click('[data-day="2026-11-29"]');
+  await page.click('#day-shifts .shift-row');
+  // wages 17.71 + declared 166.54 = 184.25; 15% = 27.64; 204.25 - 27.64 = 176.61 (cash $20 kept in full)
+  assert.match(await page.textContent('#detail-body'), /You keep \(estimate\)\s*\$176\.61/);
+  await page.screenshot({ path: path.join(OUT, '12-detail-kept.png') });
+  await page.click('#detail [data-action=close]');
+
   // ── backup round trip ──
-  await page.click('.tabbar >> text=Backup');
+  await page.click('.tabbar >> text=Settings');
   const backup = await page.evaluate(() => Store.exportJSON());
   const csv = await page.evaluate(() => Store.exportCSV(TipCalc));
   assert.equal(csv.trim().split('\n').length, 3);
@@ -160,7 +201,38 @@ async function makeSlip(browser) {
   await page.evaluate(() => Store.eraseAll());
   const restored = await page.evaluate(b => Store.importJSON(b), backup);
   assert.equal(restored.added, 2);
+  assert.equal(await page.evaluate(() => Store.settings().paystubs.length), 1, 'paystubs survive backup/restore');
   await page.screenshot({ path: path.join(OUT, '9-backup.png'), fullPage: true });
+
+  // ── several photos at once; the second is the same shift -> duplicate warning ──
+  await page.evaluate(() => Store.eraseAll());
+  await page.click('.tabbar >> text=Home');
+  assert.equal(await page.inputValue('#home-wage'), '', 'fresh start: no wage yet');
+  assert.match(await page.textContent('#home-deductions'), /Set your wage once/);
+  await page.fill('#home-wage', '2.13');
+  await page.dispatchEvent('#home-wage', 'change');
+  await page.click('text=+ Add a shift');
+  await page.setInputFiles('#photo-library', [path.join(__dirname, 'photos', 'photo-medium.jpg'), path.join(__dirname, 'photos', 'photo-hard.jpg')]);
+  await page.waitForSelector('[data-step="slip"]:not([hidden])', { timeout: 120000 });
+  assert.equal(await page.textContent('#batch-info'), 'Slip 1 of 2');
+  assert.equal(await v('declaredTips'), '166.54');
+  await page.screenshot({ path: path.join(OUT, '13-batch.png') });
+  await page.click('#form-slip button[type=submit]');
+  await page.click('text=No extra cash ($0)');
+  assert.equal(await page.inputValue('#form-wage [name=wage]'), '2.13');
+  await page.click('#form-wage button[type=submit]');
+  await page.click('text=Save shift');
+  await page.waitForFunction(() => document.querySelector('#batch-info').textContent === 'Slip 2 of 2' && !document.querySelector('[data-step="slip"]').hidden, null, { timeout: 120000 });
+  assert.equal(await v('chargeTips'), '224.87');
+  answer = false; dialogs.length = 0;
+  await page.click('#form-slip button[type=submit]');
+  assert.match(dialogs[0] || '', /already saved a shift on Sun 11\/29/);
+  answer = true;
+  assert.equal(await page.isVisible('[data-step="slip"]'), true, 'stays on the slip after saying "not a different shift"');
+  assert.equal(await page.textContent('#cancel-btn'), 'Skip this slip and finish');
+  await page.click('#cancel-btn');
+  assert.match(await page.textContent('#toast'), /saved 1 of 2/);
+  assert.equal(await page.evaluate(() => Store.all().length), 1);
 
   // ── offline: service worker ──
   await page.reload();

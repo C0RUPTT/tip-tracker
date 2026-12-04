@@ -172,3 +172,21 @@ test('mergeParses fills gaps from a second read', () => {
   assert.equal(m.found.declaredTips, 'same line');
   assert.equal(m.fields.date, '2026-11-29');
 });
+
+test('paycheck deductions: rate from paystubs, applied to wages + Declared Tips only', () => {
+  assert.equal(C.deductionRate([]), null);
+  const rate = C.deductionRate([{ gross: 800, deductions: 120 }, { gross: 1200, deductions: 180 }]);
+  near(rate, 0.15);
+  assert.equal(C.percent(rate), '15.0%');
+  assert.equal(C.keepFrom(60, rate), 51);           // "if I make $60, I keep $51"
+  const shift = { declaredTips: 166.54, cashTips: 20, hours: 8 + 19 / 60, wage: 2.13 };
+  const a = C.afterDeductions(shift, rate);
+  // wages 17.71 + declared 166.54 = 184.25 taxed; 15% = 27.64; total 204.25 - 27.64 = 176.61
+  assert.equal(a.taxed, 184.25);
+  assert.equal(a.deductions, 27.64);
+  assert.equal(a.kept, 176.61);                     // the $20 cash is kept in full
+  assert.equal(C.afterDeductions(shift, null), null);
+  const sum = C.summarize([shift, shift], rate);
+  assert.equal(sum.kept, 353.22);
+  assert.equal(C.summarize([shift], null).kept, null);
+});

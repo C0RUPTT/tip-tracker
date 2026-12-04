@@ -8,7 +8,7 @@
   const KEY = 'tipTracker.v1';
 
   function blank() {
-    return { version: 1, shifts: [], settings: { wage: null, lastBackup: null } };
+    return { version: 1, shifts: [], settings: { wage: null, lastBackup: null, paystubs: [] } };
   }
 
   function load() {
@@ -18,6 +18,7 @@
       const d = JSON.parse(raw);
       if (!d || !Array.isArray(d.shifts)) return blank();
       d.settings = Object.assign(blank().settings, d.settings || {});
+      if (!Array.isArray(d.settings.paystubs)) d.settings.paystubs = [];
       return d;
     } catch (e) {
       console.error('load failed', e);
@@ -71,6 +72,9 @@
         else if ((s.updatedAt || '') > (data.shifts[i].updatedAt || '')) { data.shifts[i] = s; updated++; }
       }
       if (d.settings && d.settings.wage && !data.settings.wage) data.settings.wage = d.settings.wage;
+      for (const p of (d.settings && d.settings.paystubs) || []) {
+        if (p && p.id && !data.settings.paystubs.some(x => x.id === p.id)) data.settings.paystubs.push(p);
+      }
       save();
       return { added, updated };
     },

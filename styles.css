@@ -158,3 +158,25 @@ dialog { border: 0; border-radius: 16px; padding: 16px; width: min(560px, calc(1
 dialog::backdrop { background: rgba(0,0,0,.45); }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 20; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 600; max-width: calc(100vw - 32px); }
 [hidden] { display: none !important; }
+
+/* v1.1: wage on home, money boxes, batch banner, paystubs */
+.pay-settings { margin-top: 10px; }
+.inline-money { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; font-size: 17px; }
+.money-box { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; font-size: 18px; }
+.money-box input { width: 110px; margin: 0; font-weight: 700; }
+label > .money-box { display: flex; margin-top: 4px; }
+label > .money-box input { width: 100%; }
+.inline-money .unit { color: var(--muted); }
+.pay-settings .hint { margin: 6px 0 0; }
+.batch { background: var(--accent-soft); border-radius: 10px; padding: 8px 12px; font-weight: 700; margin: 0 0 10px; }
+#form-stub { margin-top: 10px; }
+#form-stub h3, #keep-calc h3 { margin-bottom: 4px; }
+#keep-calc { margin-top: 10px; }
+.stub-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.stub-row button { border: 0; background: none; color: var(--danger); font: inherit; font-weight: 600; }
+.breakdown tr.kept td { font-weight: 800; font-size: 17px; color: var(--ok-ink); }
+.kept-line { margin-top: 4px; color: var(--ok-ink); }
+.kv.kept b { color: var(--ok-ink); }
+.pay-settings.needs-setup { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+label.inline-money > .money-box { display: inline-flex; margin-top: 0; }
+label.inline-money > .money-box input { width: 110px; }

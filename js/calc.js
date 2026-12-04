@@ -8,6 +8,11 @@
  *   Total pay       = wages + take-home tips
  *   Effective $/hr  = total pay / hours
  *
+ * Paycheck deductions (optional, from the user's own paystubs):
+ *   Deduction rate  = total deductions / gross pay   (summed over every paystub entered)
+ *   Deductions      = rate x (wages + Declared Tips)  (what payroll sees and withholds on)
+ *   You keep        = total pay - deductions          (cash tips not on the slip are kept in full)
+ *
  * Carry Over Tips is stored but never added or subtracted: its meaning is not
  * known yet (it was $0.00 on the only real slip), so a nonzero value is flagged.
  */
@@ -149,12 +154,46 @@
     return toISODate(d);
   }
 
-  function summarize(shifts) {
-    let total = 0, hours = 0, tips = 0, wages = 0;
+  /** Share of gross pay taken out, from the paystubs entered (null if none). */
+  function deductionRate(paystubs) {
+    let gross = 0, ded = 0;
+    for (const p of paystubs || []) {
+      const g = num(p.gross), d = num(p.deductions);
+      if (g > 0 && d !== null && d >= 0) { gross += g; ded += d; }
+    }
+    return gross > 0 ? ded / gross : null;
+  }
+
+  /** What's left of one shift after paycheck deductions (null if no rate yet). */
+  function afterDeductions(shift, rate) {
+    if (rate === null || rate === undefined) return null;
+    const p = shiftPay(shift);
+    const taxed = round2(p.wages + p.declared);
+    const deductions = round2(taxed * rate);
+    const kept = round2(p.total - deductions);
+    return { rate, taxed, deductions, kept, keptHourly: p.hours ? round2(kept / p.hours) : null };
+  }
+
+  /** "If I make $60 (on my paycheck), what do I keep?" */
+  function keepFrom(amount, rate) {
+    const a = num(amount);
+    if (a === null || rate === null || rate === undefined) return null;
+    return round2(a * (1 - rate));
+  }
+
+  function percent(rate) {
+    return (Math.round(rate * 1000) / 10).toFixed(1) + '%';
+  }
+
+  function summarize(shifts, rate) {
+    let total = 0, hours = 0, tips = 0, wages = 0, kept = 0;
     for (const s of shifts) {
       const p = shiftPay(s);
       total += p.total; hours += p.hours; tips += p.takeHomeTips; wages += p.wages;
+      const a = afterDeductions(s, rate);
+      if (a) kept += a.kept;
     }
+    const hasRate = rate !== null && rate !== undefined;
     return {
       count: shifts.length,
       total: round2(total),
@@ -162,12 +201,15 @@
       tips: round2(tips),
       wages: round2(wages),
       effectiveHourly: hours ? round2(total / hours) : null,
+      kept: hasRate ? round2(kept) : null,
+      keptHourly: hasRate && hours ? round2(kept / hours) : null,
     };
   }
 
   const api = {
     round2, num, parseHours, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
+    deductionRate, afterDeductions, keepFrom, percent,
     parseISODate, toISODate, weekStart, summarize,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
