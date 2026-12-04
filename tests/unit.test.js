@@ -255,3 +255,41 @@ test('summarize: totals by kind, per-job payroll', () => {
   // kept: restaurant 320.94 - 10% of (134.40 + 166.54) = 290.85; babysitting 88 untouched
   assert.equal(t.kept, 378.85);
 });
+
+test('overtime: from the slip\'s Hours this week, only the part past 40', () => {
+  const s = { id: 'x', jobId: 'r', date: '2026-11-27', hours: 8, hoursWeek: 44, wage: 16.8 };
+  const o = C.overtimeFor(s, [], 1);
+  assert.equal(o.from, 'slip');
+  assert.equal(o.before, 36);
+  assert.equal(o.otHours, 4);
+  // the real slip: 22:10 this week -> no overtime
+  assert.equal(C.overtimeFor({ jobId: 'r', date: '2026-11-29', hours: 8 + 19 / 60, hoursWeek: 22 + 10 / 60 }, [], 1).otHours, 0);
+  // a misread week total smaller than the shift is ignored
+  assert.equal(C.overtimeFor({ jobId: 'r', date: '2026-11-29', hours: 8, hoursWeek: 2 }, [], 1).from, 'log');
+});
+
+test('overtime: from logged shifts in the same workweek and job', () => {
+  const mk = (id, date, hours, jobId = 'r', extra = {}) => Object.assign({ id, jobId, date, hours }, extra);
+  const all = [
+    mk('a', '2026-11-23', 9), mk('b', '2026-11-24', 9), mk('c', '2026-11-25', 9), mk('d', '2026-11-26', 9), // Mon-Thu: 36h
+    mk('z', '2026-11-22', 10),            // Sunday before: other week (week starts Monday)
+    mk('y', '2026-11-25', 10, 'b'),       // other job
+  ];
+  const fri = mk('f', '2026-11-27', 8.5, 'r', { breakMinutes: 30 }); // 8h paid
+  assert.equal(C.overtimeFor(fri, all, 1).otHours, 4);
+  // workweek starting Sunday pulls the 10h Sunday shift in: 46 before -> all 8h overtime
+  assert.equal(C.overtimeFor(fri, all, 0).otHours, 8);
+  // a later shift in the week doesn't count toward an earlier one
+  assert.equal(C.overtimeFor(all[0], all.concat(fri), 1).otHours, 0);
+});
+
+test('overtime pay: regular hours at wage, overtime at 1.5x; old whole-shift multiplier still works', () => {
+  const p = C.shiftPay({ hours: 8, wage: 16.8, otHours: 4, cashTips: 0 });
+  assert.equal(p.otHours, 4);
+  assert.equal(p.wages, 168);                 // 4 x 16.80 + 4 x 25.20
+  const old = C.shiftPay({ hours: 8, wage: 16.8, payMultiplier: 1.5 });
+  assert.equal(old.wages, 201.6);
+  assert.equal(C.summarize([{ hours: 8, wage: 16.8, otHours: 4 }, { hours: 5, wage: 16.8 }]).otHours, 4);
+  assert.equal(C.weekStart('2026-11-29', 0), '2026-11-29'); // Sunday start
+  assert.equal(C.weekStart('2026-11-28', 0), '2026-11-22');
+});

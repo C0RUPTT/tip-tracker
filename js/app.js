@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.4.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -67,7 +67,7 @@
     const p = C.shiftPay(s);
     const flag = C.shiftFlags(s).length ? ' <span class="flag" title="Needs a look">⚠️</span>' : '';
     return `<li><button class="shift-row" data-id="${esc(s.id)}">
-      <span class="d">${prettyDate(s.date)}${flag}<small>${[multiJob() ? esc(jobOf(s).name) : '', esc(s.job || ''), C.formatHoursLong(p.hours)].filter(Boolean).join(' · ')}</small></span>
+      <span class="d">${prettyDate(s.date)}${flag}<small>${[multiJob() ? esc(jobOf(s).name) : '', esc(s.job || ''), C.formatHoursLong(p.hours) + (p.otHours ? ' (' + C.formatHM(p.otHours) + ' OT)' : '')].filter(Boolean).join(' · ')}</small></span>
       <span class="m"><b>${C.money(p.total)}</b><small>${C.money(p.takeHomeTips)} tips · ${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly) + '/hr'}</small></span>
     </button></li>`;
   }
@@ -123,6 +123,7 @@
       toast(v === null ? 'Wage cleared' : `${job.name}: ${C.money(v)}/hr saved`);
     } else if (field === 'payroll') {
       Store.upsertJob({ id, payroll: el.checked });
+      recalcOvertime(id);
       toast(el.checked ? `${job.name}: taxes taken out by payroll` : `${job.name}: paid directly, no taxes taken out`);
     }
     if (current === 'home') { renderPayInfo(); renderHomeTotals(); }
@@ -145,6 +146,7 @@
   function resetDraft(existing) {
     wiz.editing = !!existing;
     wiz.draft = existing ? Object.assign({}, existing) : { date: today(), jobId: Store.defaultJob().id };
+    wiz.prevJobId = existing ? existing.jobId : null;
     wiz.declaredTouched = !!existing;
     wiz.hoursTouched = !!existing;
     wiz.ocr = null;
@@ -178,7 +180,7 @@
       const w = wiz.draft.wage != null ? wiz.draft.wage : job.wage;
       fWage.wage.value = w != null ? w : '';
       fWage.note.value = wiz.draft.note || '';
-      renderMult();
+      prepareOvertime();
       const paid = C.shiftPay(wiz.draft).hours;
       $('#wage-hint').textContent = `${job.name}: ${C.formatHoursLong(paid)} paid. ` + (wiz.editing
         ? 'Changing the wage here only changes this shift.'
@@ -193,9 +195,59 @@
     window.scrollTo(0, 0);
   }
 
-  function renderMult() {
-    const m = C.num(wiz.draft.payMultiplier) || 1;
-    $$('#mult button').forEach(b => b.classList.toggle('active', Number(b.dataset.mult) === m));
+  // ── overtime: hours past 40 in the workweek, worked out per shift ──────
+  const weekStartDay = () => { const v = Store.settings().weekStartDay; return v == null ? 1 : Number(v); };
+
+  /** Work out (or keep the typed) overtime hours for the draft, then show the wage step's overtime box. */
+  function prepareOvertime() {
+    const d = wiz.draft, job = Store.job(d.jobId);
+    const m = C.num(d.payMultiplier);
+    if (m && m !== 1 && d.otHours == null) { // saved by v1.3, when overtime applied to the whole shift
+      if (m === 1.5) { d.otHours = C.paidHours(d); delete d.payMultiplier; }
+      else d.otHours = 0;
+      d.otManual = true;
+    }
+    if (!d.otManual) d.otHours = job.payroll === false ? 0 : C.overtimeFor(d, Store.all(), weekStartDay()).otHours;
+    fWage.otHours.value = C.formatHM(d.otHours || 0);
+    renderOvertime();
+  }
+
+  function renderOvertime() {
+    const d = wiz.draft, job = Store.job(d.jobId);
+    const paid = C.paidHours(d);
+    const typed = C.parseHours(fWage.otHours.value);
+    const ot = Math.min(paid, Math.max(0, typed || 0));
+    $('#ot-box').hidden = job.payroll === false && !ot;
+    $('#ot-summary').innerHTML = ot
+      ? `<b>${C.formatHM(paid - ot)}</b> normal + <b>${C.formatHM(ot)}</b> overtime`
+      : `<b>${C.formatHM(paid)}</b> normal, no overtime`;
+    const why = [];
+    if (C.num(d.payMultiplier) === 2) why.push('This shift was saved as double time in an earlier version, so all of it is paid 2×.');
+    if (d.otManual) why.push('You set the overtime hours yourself.');
+    else {
+      const o = C.overtimeFor(d, Store.all(), weekStartDay());
+      const wk = prettyDate(o.weekFrom);
+      if (o.from === 'slip') why.push(`Your slip says ${C.formatHM(C.num(d.hoursWeek))} this week, so ${C.formatHM(o.before)} before this shift.`);
+      else why.push(`You logged ${C.formatHM(o.before)} for ${esc(job.name)} earlier this week (week starting ${wk}). If you didn't log every shift this week, check this.`);
+      why.push('Overtime is the hours past 40 in the week, paid 1.5×.');
+    }
+    $('#ot-why').innerHTML = why.join(' ');
+    $('#ot-auto').hidden = !d.otManual;
+  }
+
+  fWage.otHours.addEventListener('input', () => { wiz.draft.otManual = true; renderOvertime(); });
+
+  /**
+   * After a shift is saved, edited or deleted, shifts later in the same week may
+   * have more or less overtime. Re-work the ones the app worked out itself.
+   */
+  function recalcOvertime(jobId) {
+    const all = Store.all(), job = Store.job(jobId);
+    for (const s of all) {
+      if (s.jobId !== jobId || s.otManual || C.num(s.payMultiplier) > 1) continue;
+      const ot = job.payroll === false ? 0 : C.overtimeFor(s, all, weekStartDay()).otHours;
+      if (Math.abs((C.num(s.otHours) || 0) - ot) > 0.001) Store.upsert(Object.assign({}, s, { otHours: ot }));
+    }
   }
 
   function fillSlipForm() {
@@ -206,6 +258,7 @@
     fSlip.timeIn.value = d.timeIn || '';
     fSlip.timeOut.value = d.timeOut || '';
     fSlip.hours.value = d.hours != null ? C.formatHM(d.hours) : '';
+    fSlip.hoursWeek.value = C.num(d.hoursWeek) != null ? C.formatHM(C.num(d.hoursWeek)) : '';
     for (const k of MONEY_FIELDS) fSlip[k].value = d[k] != null ? Number(d[k]).toFixed(2) : '';
     // Carry Over Tips is always $0.00 on his slips: only show the box if a slip says otherwise.
     $('#carry-wrap').hidden = !C.num(d.carryOver);
@@ -269,6 +322,9 @@
       if (raw && v === null) return (err.textContent = `“${raw}” is not a dollar amount.`);
       money[k] = v;
     }
+    const hwRaw = fSlip.hoursWeek.value.trim();
+    const hoursWeek = hwRaw ? C.parseHours(hwRaw) : null;
+    if (hwRaw && (hoursWeek === null || hoursWeek < hours - 0.02 || hoursWeek > 100)) return (err.textContent = 'Hours this week should be like 22:10, and at least this shift\'s hours (it includes this shift). Leave it empty if it isn\'t on your slip.');
     const brRaw = fSlip.breakMinutes.value.trim();
     const breakMinutes = brRaw ? parseInt(brRaw, 10) : 0;
     if (brRaw && (!/^\d+$/.test(brRaw) || breakMinutes >= hours * 60)) return (err.textContent = 'Unpaid break should be minutes, like 30, and shorter than the shift.');
@@ -279,7 +335,7 @@
       (!fSlip.timeIn.value || !x.timeIn || x.timeIn === fSlip.timeIn.value));
     if (dup && !confirm(`You already saved a shift on ${prettyDate(dup.date)}${dup.timeIn ? ' starting ' + prettyTime(dup.timeIn) : ''} (${C.money(C.shiftPay(dup).total)}). Is this a different shift?`)) return;
     Object.assign(wiz.draft, money, {
-      date: fSlip.date.value, job: fSlip.job.value.trim(), timeIn: fSlip.timeIn.value, timeOut: fSlip.timeOut.value, hours, breakMinutes,
+      date: fSlip.date.value, job: fSlip.job.value.trim(), timeIn: fSlip.timeIn.value, timeOut: fSlip.timeOut.value, hours, hoursWeek, breakMinutes,
     });
     goStep('cash'); // ALWAYS ask for cash right after the card tips
   });
@@ -300,6 +356,10 @@
     if (raw === '' || v === null || v < 0) return ($('#wage-error').textContent = 'Please enter your hourly wage (for example 16.80).');
     wiz.draft.wage = C.round2(v);
     wiz.draft.note = fWage.note.value.trim();
+    const paid = C.paidHours(wiz.draft);
+    const ot = fWage.otHours.value.trim() === '' ? 0 : C.parseHours(fWage.otHours.value);
+    if (ot === null || ot < 0 || ot > paid + 0.001) return ($('#wage-error').textContent = `Overtime hours should be between 0:00 and ${C.formatHM(paid)} (the paid hours).`);
+    wiz.draft.otHours = Math.min(ot, paid);
     goStep('review');
   });
 
@@ -310,7 +370,10 @@
     const job = jobOf(s);
     const a = C.afterDeductions(s, info.rate, job.payroll !== false);
     const brk = p.breakHours ? ` after a ${Math.round(p.breakHours * 60)}m break` : '';
-    const mult = p.multiplier !== 1 ? ` × ${p.multiplier}` : '';
+    const w = C.num(s.wage) || 0;
+    const wageText = p.otHours
+      ? `${C.formatHoursLong(p.regularHours)} × ${C.money(w)}${p.multiplier !== 1 ? ` × ${p.multiplier}` : ''} + ${C.formatHoursLong(p.otHours)} overtime × ${C.money(w * C.OT_RATE)}`
+      : `${C.formatHoursLong(p.hours)}${brk} × ${C.money(w)}${p.multiplier !== 1 ? ` × ${p.multiplier}` : ''}`;
     return `
       <div class="hero"><div class="big-num">${C.money(p.total)}</div><div>total pay · <b>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly) + ' an hour'}</b></div>
         ${a ? `<div class="kept-line">you keep about <b>${C.money(a.kept)}</b> after taxes</div>` : ''}</div>
@@ -319,7 +382,7 @@
         <tr><td>+ Cash tips</td><td>${C.money(p.cash)}</td></tr>
         ${p.tipIn ? `<tr><td>+ Tip in</td><td>${C.money(p.tipIn)}</td></tr>` : ''}
         <tr class="sub"><td>= Take-home tips</td><td>${C.money(p.takeHomeTips)}</td></tr>
-        <tr><td>+ Wages <small>(${C.formatHoursLong(p.hours)}${brk} × ${C.money(C.num(s.wage) || 0)}${mult})</small></td><td>${C.money(p.wages)}</td></tr>
+        <tr><td>+ Wages <small>(${wageText})</small></td><td>${C.money(p.wages)}</td></tr>
         <tr class="total"><td>= Total pay</td><td>${C.money(p.total)}</td></tr>
         <tr><td>÷ ${C.formatHoursLong(p.hours)} = Effective pay per hour</td><td>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly)}</td></tr>
         ${a && !a.payroll ? `<tr><td>− Taxes <small>(${esc(job.name)} isn't paid through payroll, so nothing is taken out)</small></td><td>$0.00</td></tr>` : ''}
@@ -344,6 +407,8 @@
   function save() {
     const editing = wiz.editing;
     const s = Store.upsert(wiz.draft);
+    if (wiz.prevJobId && wiz.prevJobId !== s.jobId) recalcOvertime(wiz.prevJobId);
+    recalcOvertime(s.jobId);
     if (!editing) { // editing an old shift never changes the job's wage
       Store.setSetting('lastJobId', s.jobId);
       Store.upsertJob({ id: s.jobId, wage: s.wage });
@@ -553,6 +618,7 @@
       ${row('You keep after taxes ≈', C.money(t.kept), 'kept')}
       ${row('Pay per hour', t.effectiveHourly === null ? '—' : C.money(t.effectiveHourly))}
       ${row('Hours worked', C.formatHoursLong(t.hours))}
+      ${t.otHours ? row('Overtime hours (paid 1.5×)', C.formatHoursLong(t.otHours)) : ''}
       ${row('Wages', C.money(t.wages))}
       ${row('Take-home tips', C.money(t.tips))}
       ${t.chargeTips ? row('Card tips (Charge Tips)', C.money(t.chargeTips), 'sub') : ''}
@@ -563,6 +629,11 @@
       ${t.sales ? row('Sales', C.money(t.sales)) : ''}`;
     self.TipCharts.render($('#charts'), list, statsTimeline(range, list));
   }
+  $('#week-start').addEventListener('change', e => {
+    Store.setSetting('weekStartDay', Number(e.target.value));
+    for (const j of Store.jobs()) recalcOvertime(j.id);
+    toast('Workweek starts on ' + e.target.selectedOptions[0].textContent + '. Overtime updated.');
+  });
   $('#job-filter').addEventListener('change', e => { stats.job = e.target.value; renderCharts(); });
   $('#range-from').addEventListener('change', e => { stats.from = e.target.value || null; renderCharts(); });
   $('#range-to').addEventListener('change', e => { stats.to = e.target.value || null; renderCharts(); });
@@ -571,6 +642,7 @@
   function renderSettings() {
     const st = Store.settings();
     renderJobs();
+    $('#week-start').value = String(weekStartDay());
     const n = Store.all().length;
     $('#backup-status').textContent = `${n} ${n === 1 ? 'shift' : 'shifts'} saved on this phone. ` +
       (st.lastBackup ? 'Last backup: ' + new Date(st.lastBackup).toLocaleDateString() + '.' : 'No backup saved yet.');
@@ -691,14 +763,13 @@
 
   // ── one click handler for everything ───────────────────────────────────
   document.addEventListener('click', async e => {
-    const t = e.target.closest('[data-action],[data-view],[data-day],[data-id],[data-goto],[data-period],[data-pick-job],[data-mult]');
+    const t = e.target.closest('[data-action],[data-view],[data-day],[data-id],[data-goto],[data-period],[data-pick-job]');
     if (!t) return;
     if (t.dataset.goto) { e.preventDefault(); return show(t.dataset.goto); }
     if (t.dataset.view) return show(t.dataset.view);
     if (t.dataset.day) { calDay = t.dataset.day; return renderCalendar(); }
     if (t.dataset.id) return openDetail(t.dataset.id);
     if (t.dataset.period) { stats.period = t.dataset.period; stats.anchor = today(); return renderCharts(); }
-    if (t.dataset.mult) { wiz.draft.payMultiplier = Number(t.dataset.mult); return renderMult(); }
     if (t.dataset.pickJob) {
       const job = Store.job(t.dataset.pickJob);
       wiz.draft.jobId = job.id;
@@ -717,6 +788,7 @@
         return show('home');
       case 'cash-zero': fCash.cashTips.value = '0'; return fCash.requestSubmit ? fCash.requestSubmit() : fCash.dispatchEvent(new Event('submit', { cancelable: true }));
       case 'save': return save();
+      case 'ot-auto': wiz.draft.otManual = false; return prepareOvertime();
       case 'prev-month': case 'next-month': {
         const [y, m] = calMonth.split('-').map(Number);
         const d = new Date(y, m - 1 + (t.dataset.action === 'next-month' ? 1 : -1), 1);
@@ -744,7 +816,7 @@
       case 'close': return closeDetail();
       case 'edit': { closeDetail(); return startAdd(Store.get(detailId)); }
       case 'delete':
-        if (confirm('Delete this shift? This cannot be undone.')) { Store.remove(detailId); closeDetail(); show(current); toast('Shift deleted'); }
+        if (confirm('Delete this shift? This cannot be undone.')) { const gone = Store.get(detailId); Store.remove(detailId); if (gone) recalcOvertime(gone.jobId); closeDetail(); show(current); toast('Shift deleted'); }
         return;
       case 'backup':
         if (await shareOrDownload('tip-tracker-backup-' + today() + '.json', 'application/json', Store.exportJSON())) {
@@ -774,6 +846,8 @@
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW failed', err));
   }
+  // One time: work out overtime for shifts saved before overtime was split by the week.
+  if (!Store.settings().overtimeV2) { for (const j of Store.jobs()) recalcOvertime(j.id); Store.setSetting('overtimeV2', true); }
   show('home');
   self.TipApp = { show, startAdd };
 })();

@@ -71,6 +71,8 @@
           <label>Time out <input type="time" name="timeOut"></label>
           <label>Hours this shift <small>(hours:minutes)</small>
             <input type="text" name="hours" inputmode="decimal" placeholder="8:19" required></label>
+          <label>Hours this week <small>(on the slip; used for overtime)</small>
+            <input type="text" name="hoursWeek" inputmode="decimal" placeholder="22:10"></label>
           <label>Unpaid break <small>(minutes)</small><input type="text" name="breakMinutes" inputmode="numeric" placeholder="0"></label>
           <label>Sales <input type="text" name="sales" inputmode="decimal" placeholder="0.00"></label>
         </div>
@@ -103,10 +105,12 @@
         <div id="wage-jobs" class="job-pick-wrap"></div>
         <p class="hint" id="wage-hint"></p>
         <label class="money-input">$<input type="text" name="wage" inputmode="decimal" placeholder="16.80" autocomplete="off"><span>/hr</span></label>
-        <div class="seg mult" id="mult">
-          <button type="button" data-mult="1">Normal</button>
-          <button type="button" data-mult="1.5">Overtime 1.5×</button>
-          <button type="button" data-mult="2">Double 2×</button>
+        <div class="ot-box" id="ot-box">
+          <p id="ot-summary" class="ot-summary"></p>
+          <label>Overtime hours <small>(paid 1.5×; hours:minutes)</small>
+            <input type="text" name="otHours" inputmode="decimal" placeholder="0:00" autocomplete="off"></label>
+          <p class="hint small" id="ot-why"></p>
+          <button type="button" class="btn link" data-action="ot-auto" id="ot-auto" hidden>Work it out for me again</button>
         </div>
         <label>Note <small>(optional)</small><input type="text" name="note" placeholder="e.g. double, patio, holiday"></label>
         <p class="error" id="wage-error"></p>
@@ -162,6 +166,12 @@
       <p class="hint">Each job has its own hourly wage. New shifts start with the job you used last; you can switch it when adding a shift.</p>
       <ul id="job-list" class="job-list"></ul>
       <button class="btn" data-action="add-job">+ Add a job</button>
+      <label class="week-start">Your workweek starts on
+        <select id="week-start">
+          <option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
+          <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option>
+        </select></label>
+      <p class="hint small">Overtime is the hours past 40 in a workweek, paid 1.5×. When your slip shows “Hours this week”, the app uses that. Otherwise it adds up the shifts you logged for that job since the week started. Not sure which day? It's the day “Hours this week” starts over on your slip.</p>
 
       <h2>Taxes &amp; what you keep</h2>
       <p class="hint">The app estimates taxes from the tax rules for an <b>Oregon, single</b> filer, so it works right away. Adding a paystub (optional) uses what your checks really take out instead.</p>

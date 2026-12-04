@@ -269,8 +269,7 @@ async function makeSlip(browser) {
   await page.fill('#form-cash [name=cashTips]', '10');
   await page.click('#form-cash button[type=submit]');
   assert.equal(await page.inputValue('#form-wage [name=wage]'), '22'); // the job's own wage
-  await page.click('#mult >> text=Overtime 1.5×');
-  await page.click('#mult >> text=Normal');
+  assert.equal(await page.isHidden('#ot-box'), true);              // babysitting: no payroll, no overtime box
   await page.screenshot({ path: path.join(OUT, '15-job-wage.png') });
   await page.click('#form-wage button[type=submit]');
   const r3 = await page.textContent('#review');
@@ -290,6 +289,66 @@ async function makeSlip(browser) {
   await page.click('[data-action=prev-period]');
   assert.match(await page.textContent('#period-label'), /November 2026/);
   await page.screenshot({ path: path.join(OUT, '16-stats.png'), fullPage: true });
+
+  // ── overtime: only the hours past 40 in the week ──
+  const rest = await page.evaluate(() => Store.jobs()[0].id);
+  await page.evaluate(id => {
+    for (const [d, h] of [['2026-11-02', 9], ['2026-11-03', 9], ['2026-11-04', 9], ['2026-11-05', 9]]) {
+      Store.upsert({ jobId: id, date: d, hours: h, wage: 16.8, declaredTips: 0, cashTips: 0, otHours: 0 });
+    }
+  }, rest);
+  await page.click('.tabbar >> text=Home');
+  await page.click('text=+ Add a shift');
+  await page.click('#source-jobs >> text=Restaurant');
+  await page.click('text=Type it in');
+  await page.fill('#form-slip [name=date]', '2026-11-06');          // Friday, 36h already that week
+  await page.fill('#form-slip [name=hours]', '8:00');
+  await page.click('#form-slip button[type=submit]');
+  await page.click('text=No extra cash ($0)');
+  assert.match(await page.textContent('#ot-summary'), /4:00 normal \+ 4:00 overtime/);
+  assert.match(await page.textContent('#ot-why'), /36:00/);
+  await page.screenshot({ path: path.join(OUT, '17-overtime.png') });
+  await page.fill('#form-wage [name=wage]', '16.80');
+  await page.click('#form-wage button[type=submit]');
+  const r4 = await page.textContent('#review');
+  assert.match(r4, /4h × \$16\.80 \+ 4h overtime × \$25\.20/);
+  assert.match(r4, /Total pay\s*\$168\.00/);
+  await page.click('text=Save shift');
+  const fri = await page.evaluate(() => Store.all().find(s => s.date === '2026-11-06'));
+  assert.equal(fri.otHours, 4);
+  // a forgotten Wednesday double is added later -> Friday's overtime updates
+  await page.evaluate(id => Store.upsert({ jobId: id, date: '2026-11-04', timeIn: '17:00', hours: 2, wage: 16.8, declaredTips: 0, cashTips: 0 }), rest);
+  const added = await page.evaluate(() => Store.all().find(s => s.date === '2026-11-04' && s.timeIn === '17:00').id);
+  await page.evaluate(id => TipApp.startAdd(Store.get(id)), added);
+  await page.click('#form-slip button[type=submit]');
+  await page.click('#form-cash button[type=submit]');
+  await page.click('#form-wage button[type=submit]');
+  await page.click('text=Save shift');
+  assert.equal(await page.evaluate(() => Store.all().find(s => s.date === '2026-11-06').otHours), 6);
+  // slip with Hours this week: 44:00 on a 6:00 shift -> 4:00 overtime, regardless of what's logged
+  await page.click('text=+ Add a shift');
+  await page.click('#source-jobs >> text=Restaurant');
+  await page.click('text=Type it in');
+  await page.fill('#form-slip [name=date]', '2026-11-20');
+  await page.fill('#form-slip [name=hours]', '6:00');
+  await page.fill('#form-slip [name=hoursWeek]', '44:00');
+  await page.click('#form-slip button[type=submit]');
+  await page.click('text=No extra cash ($0)');
+  assert.match(await page.textContent('#ot-summary'), /2:00 normal \+ 4:00 overtime/);
+  assert.match(await page.textContent('#ot-why'), /slip says 44:00/);
+  await page.fill('#form-wage [name=otHours]', '3:00');              // he can override it
+  assert.match(await page.textContent('#ot-summary'), /3:00 normal \+ 3:00 overtime/);
+  await page.fill('#form-wage [name=otHours]', '9:00');
+  await page.click('#form-wage button[type=submit]');
+  assert.match(await page.textContent('#wage-error'), /between 0:00 and 6:00/);
+  await page.click('#ot-auto');
+  assert.match(await page.textContent('#ot-summary'), /2:00 normal \+ 4:00 overtime/);
+  await page.click('[data-action=cancel]');
+  // workweek start setting
+  await page.click('.tabbar >> text=Settings');
+  await page.selectOption('#week-start', '0');
+  assert.equal(await page.evaluate(() => Store.settings().weekStartDay), 0);
+  await page.selectOption('#week-start', '1');
 
   // ── offline: service worker ──
   await page.reload();

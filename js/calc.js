@@ -5,7 +5,10 @@
  *   Declared Tips   = Charge Tips - Tipshare        (the slip already did this)
  *   Take-home tips  = Declared Tips + Cash tips + Tip in   (tip share is NOT subtracted again)
  *   Paid hours      = hours - unpaid break
- *   Wages           = paid hours x hourly wage x pay multiplier (1, 1.5 overtime, 2 double time)
+ *   Wages           = regular hours x wage + overtime hours x wage x 1.5
+ *                     Overtime (Oregon restaurants) = hours past 40 in the workweek, so usually
+ *                     only part of a shift. See overtimeFor(). Shifts saved before v1.4 may carry a
+ *                     whole-shift payMultiplier instead; that still applies to the regular hours.
  *   Total pay       = wages + take-home tips
  *   Effective $/hr  = total pay / hours
  *
@@ -101,6 +104,42 @@
     return { status: Math.abs(diff) <= 0.01 ? 'ok' : 'mismatch', expected, declared: d, diff };
   }
 
+  const OT_WEEK_HOURS = 40, OT_RATE = 1.5;
+
+  /** Hours that are paid: hours on the slip minus any unpaid break. */
+  function paidHours(shift) {
+    const raw = num(shift.hours) || 0;
+    const brk = Math.max(0, num(shift.breakMinutes) || 0) / 60;
+    return Math.max(0, raw - brk);
+  }
+
+  /**
+   * How many of this shift's hours are overtime (past 40 in the workweek).
+   * 1. The slip's "Hours this week" (includes this shift) is the restaurant's own count: use it.
+   * 2. Otherwise add up this job's logged shifts earlier in the same workweek.
+   * startDay: 0 = Sunday ... 1 = Monday (default) ... 6 = Saturday.
+   * Returns { otHours, before, weekHours, from: 'slip' | 'log', weekFrom }.
+   */
+  function overtimeFor(shift, allShifts, startDay) {
+    const paid = paidHours(shift);
+    const raw = num(shift.hours) || 0;
+    const slipWeek = num(shift.hoursWeek);
+    const weekFrom = weekStart(shift.date, startDay);
+    let before, from;
+    if (slipWeek !== null && raw && slipWeek >= raw - 0.02 && slipWeek <= 100) {
+      before = slipWeek - raw; from = 'slip';
+    } else {
+      before = 0; from = 'log';
+      for (const o of allShifts || []) {
+        if (o.id === shift.id || o.jobId !== shift.jobId || weekStart(o.date, startDay) !== weekFrom) continue;
+        const earlier = o.date < shift.date || (o.date === shift.date && o.timeIn && shift.timeIn && o.timeIn < shift.timeIn);
+        if (earlier) before += paidHours(o);
+      }
+    }
+    const ot = Math.min(paid, Math.max(0, before + paid - OT_WEEK_HOURS));
+    return { otHours: Math.round(ot * 60) / 60, before: Math.round(before * 60) / 60, weekHours: before + paid, from, weekFrom };
+  }
+
   /** Full breakdown for one shift record. */
   function shiftPay(shift) {
     const declared = num(shift.declaredTips) !== null
@@ -108,13 +147,13 @@
       : (declaredFrom(shift.chargeTips, shift.tipShare) || 0);
     const cash = num(shift.cashTips) || 0;
     const tipIn = num(shift.tipIn) || 0;
-    const rawHours = num(shift.hours) || 0;
+    const hours = paidHours(shift);
     const breakHours = Math.max(0, num(shift.breakMinutes) || 0) / 60;
-    const hours = Math.max(0, rawHours - breakHours);
     const wage = num(shift.wage) || 0;
     const multiplier = num(shift.payMultiplier) || 1;
+    const otHours = Math.min(hours, Math.max(0, num(shift.otHours) || 0));
     const takeHomeTips = round2(declared + cash + tipIn);
-    const wages = hours ? round2(hours * wage * multiplier) : 0;
+    const wages = hours ? round2((hours - otHours) * wage * multiplier + otHours * wage * OT_RATE) : 0;
     const total = round2(wages + takeHomeTips);
     return {
       declared: round2(declared),
@@ -126,6 +165,8 @@
       hours,
       breakHours,
       multiplier,
+      otHours,
+      regularHours: hours - otHours,
       effectiveHourly: hours ? round2(total / hours) : null,
       tipsPerHour: hours ? round2(takeHomeTips / hours) : null,
     };
@@ -155,11 +196,11 @@
     return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
   }
 
-  /** Monday of the week containing iso date, as ISO string. */
-  function weekStart(iso) {
+  /** First day of the week containing iso date (Monday unless startDay says otherwise), as ISO string. */
+  function weekStart(iso, startDay) {
+    const sd = startDay == null ? 1 : Number(startDay);
     const d = parseISODate(iso);
-    const dow = (d.getDay() + 6) % 7; // Mon=0
-    d.setDate(d.getDate() - dow);
+    d.setDate(d.getDate() - (d.getDay() - sd + 7) % 7);
     return toISODate(d);
   }
 
@@ -200,17 +241,17 @@
    * `isTaxed(shift)` (optional) says whether a shift's job goes through payroll.
    */
   function summarize(shifts, rate, isTaxed) {
-    const t = { total: 0, hours: 0, tips: 0, wages: 0, kept: 0, chargeTips: 0, tipShare: 0, declared: 0, cash: 0, tipIn: 0, sales: 0 };
+    const t = { total: 0, hours: 0, otHours: 0, tips: 0, wages: 0, kept: 0, chargeTips: 0, tipShare: 0, declared: 0, cash: 0, tipIn: 0, sales: 0 };
     for (const s of shifts) {
       const p = shiftPay(s);
-      t.total += p.total; t.hours += p.hours; t.tips += p.takeHomeTips; t.wages += p.wages;
+      t.total += p.total; t.hours += p.hours; t.otHours += p.otHours; t.tips += p.takeHomeTips; t.wages += p.wages;
       t.chargeTips += num(s.chargeTips) || 0; t.tipShare += num(s.tipShare) || 0;
       t.declared += p.declared; t.cash += p.cash; t.tipIn += p.tipIn; t.sales += num(s.sales) || 0;
       const a = afterDeductions(s, rate, isTaxed ? isTaxed(s) : true);
       if (a) t.kept += a.kept;
     }
     const hasRate = rate !== null && rate !== undefined;
-    for (const k of Object.keys(t)) if (k !== 'hours') t[k] = round2(t[k]);
+    for (const k of Object.keys(t)) if (k !== 'hours' && k !== 'otHours') t[k] = round2(t[k]);
     return Object.assign(t, {
       count: shifts.length,
       effectiveHourly: t.hours ? round2(t.total / t.hours) : null,
@@ -223,7 +264,7 @@
     round2, num, parseHours, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,
-    parseISODate, toISODate, weekStart, summarize,
+    parseISODate, toISODate, weekStart, summarize, paidHours, overtimeFor, OT_WEEK_HOURS, OT_RATE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TipCalc = api;

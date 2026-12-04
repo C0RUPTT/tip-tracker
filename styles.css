@@ -200,8 +200,10 @@ label.inline-money > .money-box input { width: 110px; }
 .home-job .name { font-weight: 600; }
 .pay-settings h3 small { font-weight: 400; }
 .pay-settings p.small { margin: 4px 0; font-size: 15px; }
-.seg.mult { margin-top: 12px; }
-.seg.mult button { font-size: 14px; }
+.ot-box { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.ot-box .ot-summary { margin: 0 0 8px; font-size: 16px; }
+.week-start { display: block; margin-top: 16px; }
+.week-start select { display: block; width: 100%; margin-top: 6px; min-height: 44px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); padding: 6px 10px; }
 .job-list { list-style: none; padding: 0; margin: 0 0 10px; }
 .job-list li { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
 .job-list .row { display: flex; gap: 8px; align-items: flex-end; }
