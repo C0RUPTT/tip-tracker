@@ -77,6 +77,7 @@ async function makeSlip(browser) {
     sales: '1397.90', chargeTips: '224.87', tipShare: '58.33', declaredTips: '166.54', carryOver: '0.00',
   });
   assert.match(await page.textContent('#tip-check'), /Matches Declared Tips/);
+  assert.equal(await page.isVisible('#carry-wrap'), false, 'Carry Over box stays hidden when it is $0.00');
   await page.screenshot({ path: path.join(OUT, '2-slip-read.png'), fullPage: true });
 
   await page.click('#form-slip button[type=submit]');
@@ -108,17 +109,25 @@ async function makeSlip(browser) {
   await page.fill('#form-slip [name=chargeTips]', '150');
   await page.fill('#form-slip [name=tipShare]', '30');
   assert.equal(await v('declaredTips'), '120.00');
-  await page.fill('#form-slip [name=carryOver]', '5');
-  assert.match(await page.textContent('#tip-check'), /Carry Over Tips is \$5\.00/);
+  assert.equal(await page.isVisible('#carry-wrap'), false);
   await page.click('#form-slip button[type=submit]');
   await page.click('text=No extra cash ($0)');
   assert.equal(await page.inputValue('#form-wage [name=wage]'), '2.13'); // remembered
   await page.click('#form-wage button[type=submit]');
   const r2 = await page.textContent('#review');
   assert.match(r2, /Take-home tips\s*\$120\.00/);  // carry over NOT added
-  assert.match(r2, /Carry Over Tips is \$5\.00/);
   await page.click('text=Save shift');
   await page.screenshot({ path: path.join(OUT, '5-home.png'), fullPage: true });
+
+  // ── a slip with a nonzero Carry Over: box appears, warning shows, not added ──
+  const oddId = await page.evaluate(() => Store.upsert({ date: '2026-11-20', hours: 5, chargeTips: 100, tipShare: 20, declaredTips: 80, carryOver: 5, cashTips: 0, wage: 2.13 }).id);
+  await page.evaluate(id => TipApp.startAdd(Store.get(id)), oddId);
+  assert.equal(await page.isVisible('#carry-wrap'), true);
+  assert.match(await page.textContent('#tip-check'), /Carry Over Tips is \$5\.00/);
+  assert.equal((await page.evaluate(id => TipCalc.shiftPay(Store.get(id)), oddId)).takeHomeTips, 80);
+  await page.click('[data-action=cancel]');
+  await page.evaluate(id => Store.remove(id), oddId);
+  await page.evaluate(() => TipApp.show('home'));
 
   // ── calendar ──
   await page.click('.tabbar >> text=Calendar');

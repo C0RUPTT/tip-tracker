@@ -69,7 +69,7 @@
           <label>Charge Tips <small>(card tips)</small><input type="text" name="chargeTips" inputmode="decimal" placeholder="0.00"></label>
           <label>Tipshare <input type="text" name="tipShare" inputmode="decimal" placeholder="0.00"></label>
           <label>Declared Tips <small>(Charge Tips − Tipshare)</small><input type="text" name="declaredTips" inputmode="decimal" placeholder="0.00" required></label>
-          <label>Carry Over Tips <input type="text" name="carryOver" inputmode="decimal" placeholder="0.00"></label>
+          <label id="carry-wrap" hidden>Carry Over Tips <small>(normally $0.00)</small><input type="text" name="carryOver" inputmode="decimal" placeholder="0.00"></label>
           <p id="tip-check" class="check"></p>
         </fieldset>
         <details class="raw" id="raw-wrap" hidden><summary>What the phone read from the photo</summary><pre id="raw-text"></pre></details>

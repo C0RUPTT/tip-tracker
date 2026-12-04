@@ -122,7 +122,7 @@
     const flags = [];
     const carry = num(shift.carryOver);
     if (carry) {
-      flags.push('Carry Over Tips is ' + money(carry) + ' on this slip. It is saved but NOT added to your take-home, because we don\'t know yet whether Declared Tips already includes it. Please check with a manager.');
+      flags.push('Carry Over Tips is ' + money(carry) + ' on this slip (it is normally $0.00). It is saved but NOT added to your take-home, because we don\'t know yet whether Declared Tips already includes it. Send this slip to get the math sorted out.');
     }
     const chk = checkDeclared(shift.chargeTips, shift.tipShare, shift.declaredTips);
     if (chk.status === 'mismatch') {

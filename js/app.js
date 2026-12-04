@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.0.1';
+  const APP_VERSION = '1.0.2';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -121,6 +121,8 @@
     fSlip.timeOut.value = d.timeOut || '';
     fSlip.hours.value = d.hours != null ? C.formatHM(d.hours) : '';
     for (const k of MONEY_FIELDS) fSlip[k].value = d[k] != null ? Number(d[k]).toFixed(2) : '';
+    // Carry Over Tips is always $0.00 on his slips: only show the box if a slip says otherwise.
+    $('#carry-wrap').hidden = !C.num(d.carryOver);
     $('#slip-error').textContent = '';
     $('#slip-heading').textContent = wiz.editing ? 'Shift details' : 'Check the slip numbers';
     $('#slip-hint').textContent = wiz.ocr
@@ -146,7 +148,7 @@
     else if (chk.status === 'mismatch') html = `⚠️ ${C.money(c)} − ${C.money(s || 0)} = ${C.money(chk.expected)}, but Declared Tips is ${C.money(d)}. Check these three numbers. Take-home uses Declared Tips.`;
     else html = 'Declared Tips fills itself in from Charge Tips − Tipshare.';
     const carry = C.num(fSlip.carryOver.value);
-    if (carry) html += `<br>⚠️ Carry Over Tips is ${C.money(carry)}. It will be saved but not added to your take-home until we know how it works. Ask a manager what it means.`;
+    if (carry) html += `<br>⚠️ Carry Over Tips is ${C.money(carry)} on this slip (it's normally $0.00). It's saved but not added to your take-home. Check that this number is right, and send this slip to get the math sorted out.`;
     el.innerHTML = html;
     el.className = 'check ' + (chk.status === 'mismatch' || carry ? 'warn' : chk.status === 'ok' ? 'ok' : '');
   }
@@ -226,7 +228,7 @@
       ${s.job ? `<div class="kv"><span>Job</span><b>${esc(s.job)}</b></div>` : ''}
       ${s.timeIn || s.timeOut ? `<div class="kv"><span>Time</span><b>${prettyTime(s.timeIn)} – ${prettyTime(s.timeOut)}</b></div>` : ''}
       ${C.num(s.sales) !== null ? `<div class="kv"><span>Sales</span><b>${C.money(C.num(s.sales))}</b></div>` : ''}
-      ${C.num(s.carryOver) !== null ? `<div class="kv"><span>Carry Over Tips</span><b>${C.money(C.num(s.carryOver))}</b></div>` : ''}
+      ${C.num(s.carryOver) ? `<div class="kv"><span>Carry Over Tips</span><b>${C.money(C.num(s.carryOver))}</b></div>` : ''}
       ${s.note ? `<div class="kv"><span>Note</span><b>${esc(s.note)}</b></div>` : ''}`;
   }
 
@@ -276,7 +278,7 @@
       const map = { hoursShift: 'hours' };
       for (const k of parsed.missing) {
         const name = map[k] || k;
-        if (fSlip[name] && k !== 'hoursWeek') mark(name, 'needs', 'not found');
+        if (fSlip[name] && k !== 'hoursWeek' && k !== 'carryOver') mark(name, 'needs', 'not found');
       }
       for (const [k, how] of Object.entries(parsed.found)) if (how === 'computed' && fSlip[k]) mark(k, 'computed', 'worked out');
       const img = $('#slip-thumb'); img.src = thumbURL; img.hidden = false;
