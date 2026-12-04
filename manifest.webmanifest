@@ -2,7 +2,7 @@
   "name": "Tip Tracker",
   "short_name": "Tips",
   "description": "Track restaurant tips and pay per shift. Data stays on this phone.",
-  "start_url": "./index.html",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f6f7f5",

@@ -1,9 +1,9 @@
 /* Service worker: makes the app open offline after the first visit.
  * App files: served from cache, refreshed in the background (so updates arrive on the next launch).
  * Bump VERSION when you publish changes to force a clean cache. */
-const VERSION = 'tt-1.0.0';
+const VERSION = 'tt-1.0.1';
 const SHELL = [
-  './', './index.html', './styles.css', './manifest.webmanifest',
+  './', './styles.css', './manifest.webmanifest',
   './js/calc.js', './js/parser.js', './js/store.js', './js/ocr.js', './js/charts.js', './js/app.js',
   './icons/icon-192.png', './icons/apple-touch-icon.png',
 ];

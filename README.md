@@ -22,12 +22,13 @@ tests/           unit tests, iPhone end-to-end test, sample slip image, screensh
 
 ## Run locally / test
 ```
-python3 -m http.server 8765          # then open http://localhost:8765
+python3 -m http.server 8765          # then open http://localhost:8765/  (note: `/`, not /index.html)
 node --test tests/unit.test.js       # math + parser (uses the real slip's numbers)
 node tests/e2e.js                    # needs Playwright; emulated iPhone, real OCR on tests/sample-slip.png
 ```
 
 ## Publish (free)
-The app needs HTTPS for offline mode and the home-screen install. Any static host works. Upload this folder as it is.
-- **Cloudflare Pages** (recommended): it's free and can deploy from a *private* GitHub repo. Use framework "None", no build command and output directory `/`.
-- GitHub Pages: free only if the repo is public. A private repo needs a paid GitHub plan.
+**Live site:** https://tip-tracker.c0ruptted0ne.workers.dev. It's deployed by Cloudflare Workers from the `main` branch of this repo; every push redeploys it.
+- `.assetsignore` keeps `tests/` and this README off the public site.
+- When you change app files, bump `VERSION` in `sw.js` so phones pick up the update on their next launch or two.
+- The phones open `/`, not `/index.html`: Cloudflare redirects `/index.html`, and Safari's offline mode can't use redirected pages.

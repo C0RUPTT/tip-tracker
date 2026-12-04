@@ -11,7 +11,7 @@ const path = require('path');
 const fs = require('fs');
 const assert = require('assert/strict');
 
-const URL_ = process.env.APP_URL || 'http://localhost:8765/index.html';
+const URL_ = process.env.APP_URL || 'http://localhost:8765/';
 const OUT = path.join(__dirname, 'screenshots');
 fs.mkdirSync(OUT, { recursive: true });
 
