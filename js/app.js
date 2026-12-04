@@ -258,12 +258,13 @@
     const thumbURL = URL.createObjectURL(file);
     try {
       const res = await self.SlipOCR.readSlip(file, m => {
-        if (m.status === 'recognizing text') {
+        if (m.status === 'second look') $('#ocr-msg').textContent = 'Taking a second look…';
+        else if (m.status === 'recognizing text') {
           $('#ocr-msg').textContent = 'Reading the slip…';
           $('#ocr-bar').style.width = Math.round(10 + m.progress * 90) + '%';
         }
       });
-      const parsed = P.parseSlip(res.text);
+      const parsed = res.parsed;
       wiz.ocr = { text: res.text, parsed };
       const f = parsed.fields;
       Object.assign(wiz.draft, {

@@ -117,3 +117,58 @@ test('weekStart is Monday, local dates', () => {
   assert.equal(C.weekStart('2026-11-30'), '2026-11-30');
   assert.equal(C.parseISODate('2026-11-29').getDay(), 0);
 });
+
+// Real Tesseract output from a small, blurry, tilted test photo: labels lost letters.
+test('fuzzy labels: one or two misread letters still match', () => {
+  const ocr = `Employee clock out
+Unit # 28
+11/29 20260 07:48 PM
+SAMPLE   SERV ER
+job: TP server
+rime in:  11:29 AM
+rime out  7:48 PM
+Hours  this shift: 08:19
+Hours thls week: 22:10
+sales:                            $1,397 .90
+ripshare:                      $58.33
+carry Ovef  Tips:                $0.00
+peclared Tips:               $166.54
+Charge Tips:                  5224.87
+xx TIP TRACKING i
+1 have verified my hours and tips: 1 am
+required to report 100% of my tips:`;
+  const { fields, missing } = P.parseSlip(ocr);
+  assert.deepEqual(missing, []);
+  assert.equal(fields.date, '2026-11-29');
+  assert.equal(fields.timeIn, '11:29');
+  assert.equal(fields.timeOut, '19:48');
+  assert.equal(fields.sales, 1397.9);
+  assert.equal(fields.tipShare, 58.33);
+  assert.equal(fields.carryOver, 0);
+  assert.equal(fields.declaredTips, 166.54);
+  assert.equal(fields.chargeTips, 224.87);
+});
+
+test('fuzzy labels do not grab unrelated lines', () => {
+  const { fields } = P.parseSlip('Employee Clock Out\nUnit # 28\nI have verified my hours and tips.\nTIP TRACKING');
+  for (const k of ['job', 'sales', 'tipShare', 'declaredTips', 'chargeTips', 'hoursShift']) assert.equal(fields[k], null, k);
+});
+
+test('column layout: labels first, amounts after, are paired in order', () => {
+  const { fields } = P.parseSlip(`Sales:\nTipshare:\nCarry Over Tips:\nDeclared Tips:\nCharge Tips:\n$1,397.90\n$58.33\n$0.00\n$166.54\n$224.87`);
+  assert.equal(fields.sales, 1397.9);
+  assert.equal(fields.tipShare, 58.33);
+  assert.equal(fields.carryOver, 0);
+  assert.equal(fields.declaredTips, 166.54);
+  assert.equal(fields.chargeTips, 224.87);
+});
+
+test('mergeParses fills gaps from a second read', () => {
+  const a = P.parseSlip('Tipshare: $58.33\nHours this shift: 08:19');
+  const b = P.parseSlip('Charge Tips: $224.87\nDeclared Tips: $166.54\n11/29/2026');
+  const m = P.mergeParses(a, b);
+  assert.equal(m.fields.chargeTips, 224.87);
+  assert.equal(m.fields.declaredTips, 166.54);
+  assert.equal(m.found.declaredTips, 'same line');
+  assert.equal(m.fields.date, '2026-11-29');
+});
