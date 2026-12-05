@@ -209,6 +209,7 @@
     }
     if (!d.otManual) d.otHours = job.payroll === false ? 0 : C.overtimeFor(d, Store.all(), weekStartDay()).otHours;
     fWage.otHours.value = C.formatHM(d.otHours || 0);
+    hoursHint(fWage.otHours);
     renderOvertime();
   }
 
@@ -235,6 +236,31 @@
     $('#ot-auto').hidden = !d.otManual;
   }
 
+  // ── hours boxes: the iPhone number pad has no ":" key ─────────────────
+  // Typing only numbers puts the colon in for you, like a microwave: 819 -> 8:19, 2210 -> 22:10.
+  // One or two numbers are whole hours (8 -> 8 hours). A typed "." keeps decimal hours (8.5).
+  // A line under the box says what was understood, in plain words.
+  const HOURS_FIELDS = [fSlip.hours, fSlip.hoursWeek, fWage.otHours];
+  function hoursHint(input) {
+    let hint = input.parentElement.querySelector('.hours-read');
+    if (!hint) { hint = document.createElement('span'); hint.className = 'hours-read'; input.after(hint); }
+    const raw = input.value.trim();
+    const h = raw ? C.parseHours(raw) : null;
+    hint.textContent = !raw ? '' : h === null ? 'Not a time: type it like 2210 for 22:10'
+      : '= ' + C.formatHoursSpoken(h) + (raw.includes('.') && h % 1 ? ` (a decimal; for ${raw.replace('.', ':')} type it without the dot)` : '');
+    hint.classList.toggle('bad', !!raw && h === null);
+  }
+  const refreshHoursHints = () => HOURS_FIELDS.forEach(hoursHint);
+  for (const input of HOURS_FIELDS) {
+    input.addEventListener('input', e => {
+      if (!(e.inputType || '').startsWith('delete')) {
+        const typed = C.autoColonHours(input.value);
+        if (typed !== input.value) input.value = typed;
+      }
+      hoursHint(input);
+    });
+  }
+
   fWage.otHours.addEventListener('input', () => { wiz.draft.otManual = true; renderOvertime(); });
 
   /**
@@ -259,6 +285,7 @@
     fSlip.timeOut.value = d.timeOut || '';
     fSlip.hours.value = d.hours != null ? C.formatHM(d.hours) : '';
     fSlip.hoursWeek.value = C.num(d.hoursWeek) != null ? C.formatHM(C.num(d.hoursWeek)) : '';
+    refreshHoursHints();
     for (const k of MONEY_FIELDS) fSlip[k].value = d[k] != null ? Number(d[k]).toFixed(2) : '';
     // Carry Over Tips is always $0.00 on his slips: only show the box if a slip says otherwise.
     $('#carry-wrap').hidden = !C.num(d.carryOver);
@@ -304,6 +331,7 @@
       const [h1, m1] = fSlip.timeIn.value.split(':').map(Number), [h2, m2] = fSlip.timeOut.value.split(':').map(Number);
       let mins = h2 * 60 + m2 - (h1 * 60 + m1); if (mins <= 0) mins += 1440;
       fSlip.hours.value = C.formatHM(mins / 60);
+      hoursHint(fSlip.hours);
     }
     if (e.target.closest('label')) e.target.closest('label').classList.remove('needs');
     updateTipCheck();

@@ -224,3 +224,5 @@ label.inline-money > .money-box input { width: 110px; }
 #totals .kv.sub span { padding-left: 14px; }
 #totals .kv.sub { font-size: 14px; }
 #totals .kv.kept b { color: var(--ok-ink); }
+.hours-read { display: block; font-size: 14px; color: var(--muted); margin-top: 4px; min-height: 1em; }
+.hours-read.bad { color: var(--danger, #c0392b); }

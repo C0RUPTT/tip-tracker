@@ -69,9 +69,9 @@
           <label>Position <small>(“Job” on the slip)</small><input type="text" name="job" placeholder="TP Server" autocomplete="off"></label>
           <label>Time in <input type="time" name="timeIn"></label>
           <label>Time out <input type="time" name="timeOut"></label>
-          <label>Hours this shift <small>(hours:minutes)</small>
+          <label>Hours this shift <small>(type 819 for 8:19)</small>
             <input type="text" name="hours" inputmode="decimal" placeholder="8:19" required></label>
-          <label>Hours this week <small>(on the slip; used for overtime)</small>
+          <label>Hours this week <small>(on the slip; type 2210 for 22:10)</small>
             <input type="text" name="hoursWeek" inputmode="decimal" placeholder="22:10"></label>
           <label>Unpaid break <small>(minutes)</small><input type="text" name="breakMinutes" inputmode="numeric" placeholder="0"></label>
           <label>Sales <input type="text" name="sales" inputmode="decimal" placeholder="0.00"></label>
@@ -107,7 +107,7 @@
         <label class="money-input">$<input type="text" name="wage" inputmode="decimal" placeholder="16.80" autocomplete="off"><span>/hr</span></label>
         <div class="ot-box" id="ot-box">
           <p id="ot-summary" class="ot-summary"></p>
-          <label>Overtime hours <small>(paid 1.5×; hours:minutes)</small>
+          <label>Overtime hours <small>(paid 1.5×; type 130 for 1:30)</small>
             <input type="text" name="otHours" inputmode="decimal" placeholder="0:00" autocomplete="off"></label>
           <p class="hint small" id="ot-why"></p>
           <button type="button" class="btn link" data-action="ot-auto" id="ot-auto" hidden>Work it out for me again</button>

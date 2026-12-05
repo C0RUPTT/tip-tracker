@@ -293,3 +293,15 @@ test('overtime pay: regular hours at wage, overtime at 1.5x; old whole-shift mul
   assert.equal(C.weekStart('2026-11-29', 0), '2026-11-29'); // Sunday start
   assert.equal(C.weekStart('2026-11-28', 0), '2026-11-22');
 });
+
+test('hours typed on a number pad get their colon', () => {
+  assert.equal(C.autoColonHours('819'), '8:19');
+  assert.equal(C.autoColonHours('2210'), '22:10');
+  assert.equal(C.autoColonHours('130'), '1:30');
+  assert.equal(C.autoColonHours('8'), '8');
+  assert.equal(C.autoColonHours('40'), '40');
+  assert.equal(C.autoColonHours('8.5'), '8.5');
+  assert.equal(C.autoColonHours('22:10'), '22:10');
+  assert.equal(C.formatHoursSpoken(C.parseHours('22:10')), '22 hours 10 minutes');
+  assert.equal(C.formatHoursSpoken(1), '1 hour');
+});

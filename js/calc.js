@@ -55,6 +55,27 @@
     return null;
   }
 
+  /** What someone typed on a number pad (no ":" key) -> with the colon put in.
+   *  "819" -> "8:19", "2210" -> "22:10", "8" -> "8", "8.5" -> "8.5" (decimal hours kept). */
+  function autoColonHours(text) {
+    const s = String(text == null ? '' : text).trim();
+    const digits = s.replace(/:/g, '');
+    if (!/^\d+$/.test(digits)) return s; // has a "." or letters: leave it as typed
+    const d = digits.replace(/^0+(?=\d{3})/, '').slice(0, 5);
+    if (d.length <= 2) return d;
+    return d.slice(0, -2) + ':' + d.slice(-2);
+  }
+
+  /** 22.1667 -> "22 hours 10 minutes" */
+  function formatHoursSpoken(hours) {
+    if (hours === null || hours === undefined || !Number.isFinite(hours)) return '';
+    const total = Math.round(hours * 60);
+    const h = Math.floor(total / 60), m = total % 60;
+    const part = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+    if (!h) return part(m, 'minute');
+    return m ? part(h, 'hour') + ' ' + part(m, 'minute') : part(h, 'hour');
+  }
+
   /** 8.3167 -> "8:19" */
   function formatHM(hours) {
     if (hours === null || hours === undefined || !Number.isFinite(hours)) return '';
@@ -261,7 +282,7 @@
   }
 
   const api = {
-    round2, num, parseHours, formatHM, formatHoursLong, money,
+    round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,
     parseISODate, toISODate, weekStart, summarize, paidHours, overtimeFor, OT_WEEK_HOURS, OT_RATE,
