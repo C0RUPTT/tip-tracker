@@ -36,5 +36,6 @@ node tests/photo-test.js             # reads 5 phone-style photos (tests/photos,
 ## Publish (free)
 **Live site:** https://tip-tracker.c0ruptted0ne.workers.dev. It's deployed by Cloudflare Workers from the `main` branch of this repo; every push redeploys it.
 - `.assetsignore` keeps `tests/` and this README off the public site.
+- Only pushes to `main` publish. Cloudflare also builds other branches as previews (`wrangler preview`), and those fail because there's no Wrangler config with a `previews` block. That's harmless, but push to `main` as its own new commit, not the same commit as a branch, or the main deploy may not run.
 - When you change app files, bump `VERSION` in `sw.js` so phones pick up the update on their next launch or two.
 - The phones open `/`, not `/index.html`: Cloudflare redirects `/index.html`, and Safari's offline mode can't use redirected pages.
