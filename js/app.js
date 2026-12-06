@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.9.0';
+  const APP_VERSION = '1.9.1';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -803,31 +803,26 @@
     $('#cal').innerHTML = html;
     renderDay();
   }
-  /** The box above the calendar: the tapped day's breakdown, or the whole month's. */
+  /**
+   * Above the calendar. No day picked: one line for the month. A day tapped: a small two-line
+   * breakdown of that day (total, hours, per hour; then tips, wages, kept). Tap again or ✕: month.
+   */
   function renderCalSummary(inMonth) {
-    const box = $('#month-summary'), r = rate();
+    const box = $('#month-summary');
     const list = calDay ? inMonth.filter(s => s.date === calDay) : inMonth;
-    const sum = C.summarize(list, r, isTaxed);
-    const [y, m] = calMonth.split('-').map(Number);
-    const title = calDay ? prettyDate(calDay, true).replace(/, \d{4}$/, '') : MONTHS[m - 1] + ' ' + y;
-    const back = calDay ? '<button class="link" data-action="cal-month">Whole month</button>' : '';
+    const sum = C.summarize(list, rate(), isTaxed);
+    const perHour = sum.effectiveHourly === null ? '—' : C.money(sum.effectiveHourly) + '/hr';
     box.classList.toggle('day-mode', !!calDay);
-    if (!list.length) {
-      box.innerHTML = `<div class="cs-head"><b>${title}</b>${back}</div><p class="cs-empty">${calDay ? 'No shift saved for this day. Tap it again for the whole month.' : 'No shifts this month.'}</p>`;
+    if (!calDay) {
+      box.innerHTML = list.length
+        ? `<b>${C.money(sum.total)}</b> earned · ${sum.count} ${sum.count === 1 ? 'shift' : 'shifts'} · ${C.formatHoursLong(sum.hours)} · <b>${perHour}</b>`
+        : 'No shifts this month.';
       return;
     }
-    const row = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${v}</b></div>`;
-    const days = new Set(list.map(s => s.date)).size;
-    box.innerHTML = `<div class="cs-head"><b>${title}</b>${back}</div>
-      <div class="cs-big">${C.money(sum.total)} <small>earned</small></div>
-      <div class="cs-line">${C.formatHoursLong(sum.hours)} · <b>${sum.effectiveHourly === null ? '—' : C.money(sum.effectiveHourly) + ' an hour'}</b>${calDay ? '' : ` · ${sum.count} ${sum.count === 1 ? 'shift' : 'shifts'}`}</div>
-      <div class="cs-rows">
-        ${row('Tips', C.money(sum.tips))}
-        ${row('Wages', C.money(sum.wages))}
-        ${sum.kept !== null ? row('You keep ≈', C.money(sum.kept), 'kept') : ''}
-        ${calDay ? '' : row('Average day you worked', C.money(sum.total / days) + ` <small>(${days} ${days === 1 ? 'day' : 'days'})</small>`)}
-      </div>
-      ${calDay ? '' : '<p class="cs-hint">Tap a day for its breakdown.</p>'}`;
+    const close = '<button class="cs-close" data-action="cal-month" aria-label="Show the whole month">✕</button>';
+    if (!list.length) { box.innerHTML = `<div class="cs-top"><span><b>${prettyDate(calDay)}</b> · no shift saved</span>${close}</div>`; return; }
+    box.innerHTML = `<div class="cs-top"><span><b>${prettyDate(calDay)}</b> · <b>${C.money(sum.total)}</b> · ${C.formatHoursLong(sum.hours)} · <b>${perHour}</b></span>${close}</div>
+      <div class="cs-sub">Tips ${C.money(sum.tips)} · Wages ${C.money(sum.wages)}${sum.kept !== null ? ` · Keep ≈ <b class="kept">${C.money(sum.kept)}</b>` : ''}</div>`;
   }
 
   function renderDay() {
