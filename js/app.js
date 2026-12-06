@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.8.0';
+  const APP_VERSION = '1.8.1';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -73,7 +73,8 @@
   }
   function renderHomeTotals() {
     const all = Store.all(), wk = C.weekStart(today()), mo = today().slice(0, 7), r = rate();
-    $('#sum-week').innerHTML = sumCard('This week', C.summarize(all.filter(s => s.date >= wk), r, isTaxed));
+    const wkEnd = C.toISODate(new Date(C.parseISODate(wk).getTime() + 6.5 * 864e5));
+    $('#sum-week').innerHTML = sumCard('This week', C.summarize(all.filter(s => s.date >= wk && s.date <= wkEnd), r, isTaxed));
     $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], C.summarize(all.filter(s => s.date.startsWith(mo)), r, isTaxed));
   }
   function renderHome() {
@@ -714,8 +715,15 @@
    * saved shift during these times (e.g. the regular shift a banquet happened in). Still marked "check".
    */
   function pickDate(parsed) {
-    const f = parsed.fields, alt = parsed.dateAlt;
+    const f = parsed.fields;
     if (!f.date) return today();
+    // a year read wrong (2026 as 2028 or 2020): the slip can't be from the future or years ago
+    const date = C.fixSlipYear(f.date, today()), alt = parsed.dateAlt && C.fixSlipYear(parsed.dateAlt, today());
+    if (date !== f.date) { parsed.yearRead = f.date.slice(0, 4); parsed.found.date = 'check'; }
+    return pickDay(Object.assign({}, parsed, { fields: Object.assign({}, f, { date }), dateAlt: alt }));
+  }
+  function pickDay(parsed) {
+    const f = parsed.fields, alt = parsed.dateAlt;
     if (!alt || alt === f.date) return f.date;
     const s = { timeIn: f.timeIn, timeOut: f.timeOut };
     const busy = date => Store.all().some(x => x.date === date && C.overlapMinutes(Object.assign({ date }, s), x) > 0);
@@ -738,7 +746,8 @@
     for (const [k, how] of Object.entries(parsed.found)) {
       const name = map[k] || k;
       if (how === 'computed' && fSlip[name]) mark(name, 'computed', 'worked out');
-      if (how === 'check' && fSlip[name]) mark(name, 'needs', k === 'date' && parsed.dateAlt ? 'check: also read as ' + parsed.dateAlt.slice(5).replace('-', '/') : 'check this');
+      if (how === 'check' && fSlip[name]) mark(name, 'needs', k === 'date' && parsed.yearRead ? 'check: the year read as ' + parsed.yearRead
+        : k === 'date' && parsed.dateAlt ? 'check: also read as ' + parsed.dateAlt.slice(5).replace('-', '/') : 'check this');
     }
     const img = $('#slip-thumb'); img.src = URL.createObjectURL(file); img.hidden = false;
     $('#raw-text').textContent = res.text; $('#raw-wrap').hidden = false;
@@ -1090,8 +1099,14 @@
   // One time: work out overtime for shifts saved before overtime was split by the week.
   if (!Store.settings().overtimeV2) { for (const j of Store.jobs()) recalcOvertime(j.id); Store.setSetting('overtimeV2', true); }
   // Banquet slips saved on the wrong day by version 1.7 (or typed in a day later): put them back.
-  const fixedAtStart = repairBanquetDates(true);
+  // Shifts saved with a year in the future (a slip's 2026 read as 2028): move them to the real year.
+  const fixedYears = [];
+  for (const s of Store.all()) {
+    const d = C.fixSlipYear(s.date, today());
+    if (d !== s.date && s.date > today()) { Store.upsert(Object.assign({}, s, { date: d })); fixedYears.push(`${s.banquet ? 'your banquet slip' : 'a shift'} from ${s.date.slice(0, 4)} to ${prettyDate(d)} ${d.slice(0, 4)}`); }
+  }
+  const fixedAtStart = fixedYears.concat(repairBanquetDates(true));
   show('home');
-  if (fixedAtStart.length) toast(`Moved ${fixedAtStart.join(', ')}: the day of the shift it was part of.`);
+  if (fixedAtStart.length) toast(`Moved ${fixedAtStart.join(', ')}${fixedYears.length ? ' (the year on the slip was misread)' : ': the day of the shift it was part of'}.`);
   self.TipApp = { show, startAdd };
 })();
