@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.6.0';
+  const APP_VERSION = '1.7.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -67,7 +67,7 @@
     const p = C.shiftPay(s);
     const flag = C.shiftFlags(s).length ? ' <span class="flag" title="Needs a look">⚠️</span>' : '';
     return `<li><button class="shift-row" data-id="${esc(s.id)}">
-      <span class="d">${prettyDate(s.date)}${flag}<small>${[multiJob() ? esc(jobOf(s).name) : '', esc(s.job || ''), C.formatHoursLong(p.hours) + (p.otHours ? ' (' + C.formatHM(p.otHours) + ' OT)' : '')].filter(Boolean).join(' · ')}</small></span>
+      <span class="d">${prettyDate(s.date)}${flag}<small>${[multiJob() ? esc(jobOf(s).name) : '', s.banquet ? '🍽️ Banquet' + (p.share > 1 ? ' ÷' + p.share : '') : esc(s.job || ''), s.banquet ? '' : C.formatHoursLong(p.hours) + (p.otHours ? ' (' + C.formatHM(p.otHours) + ' OT)' : '')].filter(Boolean).join(' · ')}</small></span>
       <span class="m"><b>${C.money(p.total)}</b><small>${C.money(p.takeHomeTips)} tips · ${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly) + '/hr'}</small></span>
     </button></li>`;
   }
@@ -333,6 +333,9 @@
     fSlip.hoursWeek.value = C.num(d.hoursWeek) != null ? C.formatHM(C.num(d.hoursWeek)) : '';
     refreshHoursHints();
     for (const k of MONEY_FIELDS) fSlip[k].value = d[k] != null ? Number(d[k]).toFixed(2) : '';
+    fSlip.banquet.checked = !!d.banquet;
+    fSlip.shareCount.value = d.banquet ? String(C.shareOf(d)) : '';
+    $('#share-wrap').hidden = !d.banquet;
     // Carry Over Tips is always $0.00 on his slips: only show the box if a slip says otherwise.
     $('#carry-wrap').hidden = !C.num(d.carryOver);
     $('#slip-error').textContent = '';
@@ -359,6 +362,11 @@
     if (chk.status === 'ok') html = `✅ ${C.money(c)} − ${C.money(s || 0)} = ${C.money(d)}. Matches Declared Tips.`;
     else if (chk.status === 'mismatch') html = `⚠️ ${C.money(c)} − ${C.money(s || 0)} = ${C.money(chk.expected)}, but Declared Tips is ${C.money(d)}. Check these three numbers. Take-home uses Declared Tips.`;
     else html = 'Declared Tips fills itself in from Charge Tips − Tipshare.';
+    const n = parseInt(fSlip.shareCount.value, 10);
+    if (fSlip.banquet.checked && n > 1 && (d || C.declaredFrom(c, s))) {
+      const total = d || C.declaredFrom(c, s);
+      html += `<br>🍽️ Banquet split ${n} ways: your part of Declared Tips is ${C.money(total)} ÷ ${n} = <b>${C.money(C.round2(total / n))}</b>.`;
+    }
     const carry = C.num(fSlip.carryOver.value);
     if (carry) html += `<br>⚠️ Carry Over Tips is ${C.money(carry)} on this slip (it's normally $0.00). It's saved but not added to your take-home. Check that this number is right, and send this slip to get the math sorted out.`;
     el.innerHTML = html;
@@ -379,6 +387,10 @@
       fSlip.hours.value = C.formatHM(mins / 60);
       hoursHint(fSlip.hours);
     }
+    if (n === 'banquet') {
+      $('#share-wrap').hidden = !fSlip.banquet.checked;
+      if (fSlip.banquet.checked && !fSlip.shareCount.value) fSlip.shareCount.value = '2';
+    }
     if (e.target.closest('label')) e.target.closest('label').classList.remove('needs');
     updateTipCheck();
   });
@@ -386,9 +398,12 @@
   fSlip.addEventListener('submit', e => {
     e.preventDefault();
     const err = $('#slip-error');
-    const hours = C.parseHours(fSlip.hours.value);
+    const banquet = fSlip.banquet.checked;
+    const hours = banquet && !fSlip.hours.value.trim() ? 0 : C.parseHours(fSlip.hours.value);
+    const shareRaw = fSlip.shareCount.value.trim(), shareCount = shareRaw ? parseInt(shareRaw, 10) : 1;
+    if (banquet && (!/^\d+$/.test(shareRaw || '1') || shareCount < 1 || shareCount > 30)) return (err.textContent = 'Split between how many servers? Type a number, like 2 (1 if it was only you).');
     if (!fSlip.date.value) return (err.textContent = 'Please enter the date of the shift.');
-    if (!hours || hours <= 0 || hours > 24) return (err.textContent = 'Please enter the hours worked, like 8:19 (8 hours 19 minutes).');
+    if (!banquet && (!hours || hours <= 0 || hours > 24)) return (err.textContent = 'Please enter the hours worked, like 8:19 (8 hours 19 minutes).');
     const money = {};
     for (const k of MONEY_FIELDS) {
       const raw = fSlip[k].value.trim();
@@ -398,7 +413,7 @@
     }
     const hwRaw = fSlip.hoursWeek.value.trim();
     const hoursWeek = hwRaw ? C.parseHours(hwRaw) : null;
-    if (hwRaw && (hoursWeek === null || hoursWeek < hours - 0.02 || hoursWeek > 100)) return (err.textContent = 'Hours this week should be like 22:10, and at least this shift\'s hours (it includes this shift). Leave it empty if it isn\'t on your slip.');
+    if (hwRaw && !banquet && (hoursWeek === null || hoursWeek < hours - 0.02 || hoursWeek > 100)) return (err.textContent = 'Hours this week should be like 22:10, and at least this shift\'s hours (it includes this shift). Leave it empty if it isn\'t on your slip.');
     const brRaw = fSlip.breakMinutes.value.trim();
     const breakMinutes = brRaw ? parseInt(brRaw, 10) : 0;
     if (brRaw && (!/^\d+$/.test(brRaw) || breakMinutes >= hours * 60)) return (err.textContent = 'Unpaid break should be minutes, like 30, and shorter than the shift.');
@@ -409,9 +424,14 @@
       date: fSlip.date.value, job: fSlip.job.value.trim(), timeIn: fSlip.timeIn.value, timeOut: fSlip.timeOut.value, hours, hoursWeek, breakMinutes,
     });
     delete slip.slipHours;
+    if (banquet) {
+      // tips only: the time is already on your own clock-out, and its week total is the banquet account's
+      Object.assign(slip, { banquet: true, shareCount, slipHours: hours, hours: 0, hoursWeek: null, breakMinutes: 0, otHours: 0, otManual: false });
+      delete slip.overlapIds;
+    } else { delete slip.banquet; delete slip.shareCount; }
     if (wiz.editing) {
       // a shift that shares time with another keeps giving up that time
-      const partners = (slip.overlapIds || []).map(id => Store.get(id)).filter(Boolean);
+      const partners = banquet ? [] : (slip.overlapIds || []).map(id => Store.get(id)).filter(Boolean);
       if (partners.length) { slip.slipHours = hours; slip.hours = C.countedHours(slip, partners); }
     } else {
       // overlapping a saved shift? Never count anything twice: you choose what this slip is
@@ -437,7 +457,7 @@
           slip.cashTips = add('cashTips'); slip.tipIn = add('tipIn');
           if (!breakMinutes) slip.breakMinutes = old.reduce((t, x) => t + (x.breakMinutes || 0), 0);
         }
-        if (choice === 'extra') {
+        if (choice === 'extra' && !banquet) {
           // extra tips during a shift (banquet, party): the shorter one gives up the shared time
           const split = C.splitOverlap(slip, old);
           wiz.shrinkIds = split.shrink;
@@ -491,7 +511,7 @@
       <div class="hero"><div class="big-num">${C.money(p.total)}</div><div>total pay · <b>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly) + ' an hour'}</b></div>
         ${a ? `<div class="kept-line">you keep about <b>${C.money(a.kept)}</b> after taxes</div>` : ''}</div>
       <table class="breakdown">
-        <tr><td>Declared Tips <small>(Charge ${C.money(C.num(s.chargeTips) || 0)} − Tipshare ${C.money(C.num(s.tipShare) || 0)})</small></td><td>${C.money(p.declared)}</td></tr>
+        <tr><td>Declared Tips <small>(Charge ${C.money(C.num(s.chargeTips) || 0)} − Tipshare ${C.money(C.num(s.tipShare) || 0)}${p.share > 1 ? `, ${C.money(C.num(s.declaredTips))} split ${p.share} ways` : ''})</small></td><td>${C.money(p.declared)}</td></tr>
         <tr><td>+ Cash tips</td><td>${C.money(p.cash)}</td></tr>
         ${p.tipIn ? `<tr><td>+ Tip in</td><td>${C.money(p.tipIn)}</td></tr>` : ''}
         <tr class="sub"><td>= Take-home tips</td><td>${C.money(p.takeHomeTips)}</td></tr>
@@ -510,7 +530,8 @@
       <div class="kv"><span>Job</span><b>${esc(job.name)}</b></div>
       ${s.job ? `<div class="kv"><span>Position</span><b>${esc(s.job)}</b></div>` : ''}
       ${s.timeIn || s.timeOut ? `<div class="kv"><span>Time</span><b>${prettyTime(s.timeIn)} – ${prettyTime(s.timeOut)}</b></div>` : ''}
-      ${C.num(s.slipHours) !== null && Math.abs(C.num(s.slipHours) - C.num(s.hours)) > 0.001 ? `<p class="notice">Hours: ${C.formatHM(C.num(s.slipHours))} on the slip, <b>${C.formatHM(C.num(s.hours))} counted</b>. You were already on the clock for your ${(s.overlapIds || []).map(id => Store.get(id) || (wiz.draft.id === id ? wiz.draft : null)).filter(Boolean).map(x => esc(shiftLabel(x))).join(' and ') || 'other'} shift then, so that time isn't counted twice.</p>` : ''}
+      ${s.banquet ? `<p class="notice">🍽️ Banquet checkout: tips only${p.share > 1 ? `, your part of a ${p.share}-way split` : ''}. Its ${C.formatHM(C.slipHoursOf(s) || 0)} isn't counted, since you were on your own clock then. ${p.share > 1 ? 'Payroll may round your half a cent differently.' : ''}</p>` : ''}
+      ${!s.banquet && C.num(s.slipHours) !== null && Math.abs(C.num(s.slipHours) - C.num(s.hours)) > 0.001 ? `<p class="notice">Hours: ${C.formatHM(C.num(s.slipHours))} on the slip, <b>${C.formatHM(C.num(s.hours))} counted</b>. You were already on the clock for your ${(s.overlapIds || []).map(id => Store.get(id) || (wiz.draft.id === id ? wiz.draft : null)).filter(Boolean).map(x => esc(shiftLabel(x))).join(' and ') || 'other'} shift then, so that time isn't counted twice.</p>` : ''}
       ${C.num(s.sales) !== null ? `<div class="kv"><span>Sales</span><b>${C.money(C.num(s.sales))}</b></div>` : ''}
       ${C.num(s.carryOver) ? `<div class="kv"><span>Carry Over Tips</span><b>${C.money(C.num(s.carryOver))}</b></div>` : ''}
       ${s.note ? `<div class="kv"><span>Note</span><b>${esc(s.note)}</b></div>` : ''}`;
@@ -605,7 +626,7 @@
       batch.shifts = res.shifts && res.shifts.length ? res.shifts : [res.parsed];
       // skip shifts that are already saved (same shift, or inside a longer saved one)
       for (; batch.part < batch.shifts.length; batch.part++) {
-        const d = draftFrom(batch.shifts[batch.part].fields);
+        const d = draftFrom(batch.shifts[batch.part]);
         const cmp = C.compareToSaved(d, Store.all());
         if (cmp.action === 'skip') { batch.skipped.push(shiftLabel(d)); continue; }
         if (cmp.action === 'overlap') wiz.overlap = { ids: cmp.matches.map(x => x.id), choice: cmp.suggest };
@@ -625,21 +646,36 @@
   }
 
   /** The slip's fields as shift fields. */
-  function draftFrom(f) {
+  function draftFrom(parsed) {
+    const f = parsed.fields;
     return {
-      date: f.date || today(),
+      date: pickDate(parsed),
       job: f.job || '', timeIn: f.timeIn || '', timeOut: f.timeOut || '',
-      hours: f.hoursShift, hoursWeek: f.hoursWeek,
+      hours: f.hoursShift, hoursWeek: f.banquet ? null : f.hoursWeek, // a banquet account's week isn't yours
       sales: f.sales, chargeTips: f.chargeTips, tipShare: f.tipShare, declaredTips: f.declaredTips, carryOver: f.carryOver,
+      banquet: !!f.banquet, shareCount: f.banquet ? 2 : undefined,
       source: 'photo',
     };
+  }
+
+  /**
+   * The two reads of a photo disagreed on the date (a 5 read as a 6): go with the date that has a
+   * saved shift during these times (e.g. the regular shift a banquet happened in). Still marked "check".
+   */
+  function pickDate(parsed) {
+    const f = parsed.fields, alt = parsed.dateAlt;
+    if (!f.date) return today();
+    if (!alt || alt === f.date) return f.date;
+    const s = { timeIn: f.timeIn, timeOut: f.timeOut };
+    const busy = date => Store.all().some(x => x.date === date && C.overlapMinutes(Object.assign({ date }, s), x) > 0);
+    return !busy(f.date) && busy(alt) ? alt : f.date;
   }
 
   function applyRead(res, file, parsed) {
     parsed = parsed || res.parsed;
     wiz.ocr = { text: res.text, parsed };
     const f = parsed.fields;
-    Object.assign(wiz.draft, draftFrom(f));
+    Object.assign(wiz.draft, draftFrom(parsed));
     if (wiz.overlap) renderOverlap();
     wiz.declaredTouched = f.declaredTips !== null; wiz.hoursTouched = f.hoursShift !== null;
     fillSlipForm();
@@ -648,7 +684,11 @@
       const name = map[k] || k;
       if (fSlip[name] && k !== 'hoursWeek' && k !== 'carryOver') mark(name, 'needs', 'not found');
     }
-    for (const [k, how] of Object.entries(parsed.found)) if (how === 'computed' && fSlip[k]) mark(k, 'computed', 'worked out');
+    for (const [k, how] of Object.entries(parsed.found)) {
+      const name = map[k] || k;
+      if (how === 'computed' && fSlip[name]) mark(name, 'computed', 'worked out');
+      if (how === 'check' && fSlip[name]) mark(name, 'needs', k === 'date' && parsed.dateAlt ? 'check: also read as ' + parsed.dateAlt.slice(5).replace('-', '/') : 'check this');
+    }
     const img = $('#slip-thumb'); img.src = URL.createObjectURL(file); img.hidden = false;
     $('#raw-text').textContent = res.text; $('#raw-wrap').hidden = false;
     goStep('slip');

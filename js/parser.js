@@ -18,6 +18,7 @@
  *   time   "11:29 AM"   -> "11:29"   (24h string)
  *   text   "TP Server"  -> "TP Server"
  *   date   "11/29/2026" -> "2026-11-29" (searched anywhere on the slip)
+ *   banquet  true if the slip is for a banquet account ("Banquet 1" where a name would be)
  *
  * Double shifts: when you work lunch AND dinner, the checkout sheet prints a
  * block for each shift (Job, Time in, Time out, Hours, tips...). parseShifts()
@@ -96,7 +97,7 @@
     let h = parseInt(cleanDigits(m[1]), 10);
     const min = cleanDigits(m[2]);
     const pm = /p/i.test(m[3]);
-    if (h > 12 || parseInt(min, 10) > 59) return null;
+    if (h > 12 || h < 1 || parseInt(min, 10) > 59) return null; // 12-hour clock: 1-12
     if (pm && h !== 12) h += 12;
     if (!pm && h === 12) h = 0;
     return String(h).padStart(2, '0') + ':' + min;
@@ -218,6 +219,8 @@
     }
 
     fields.date = readDate(lines.join('\n'));
+    // a banquet/party checkout is printed for a "Banquet 1" account instead of a person
+    fields.banquet = lines.some(l => /\bb[a4]nq[uv]?[eo]t\b/i.test(l));
     if (fields.date) found.date = 'same line';
 
     // Fill exactly one missing tip number from the other two (slip math: charge - share = declared).
@@ -234,6 +237,9 @@
   /** Combine two parses: keep the first's values, fill its gaps from the second. */
   function mergeParses(a, b) {
     const fields = Object.assign({}, a.fields), found = Object.assign({}, a.found);
+    fields.banquet = !!(a.fields.banquet || b.fields.banquet);
+    let dateAlt = a.dateAlt || null;
+    if (a.fields.date && b.fields.date && a.fields.date !== b.fields.date) { dateAlt = b.fields.date; found.date = 'check'; }
     for (const k of Object.keys(fields)) {
       if ((fields[k] === null || found[k] === 'computed') && b.fields[k] !== null && b.found[k] !== 'computed') {
         fields[k] = b.fields[k]; found[k] = b.found[k];
@@ -243,7 +249,7 @@
     const r2 = n => Math.round(n * 100) / 100;
     if (fields.chargeTips !== null && fields.tipShare !== null && fields.declaredTips === null) { fields.declaredTips = r2(fields.chargeTips - fields.tipShare); found.declaredTips = 'computed'; }
     const missing = Object.keys(fields).filter(k => fields[k] === null);
-    return { fields, found, lines: a.lines.concat(['— second read —'], b.lines), missing };
+    return { fields, found, lines: a.lines.concat(['— second read —'], b.lines), missing, raw: a.raw, header: a.header, dateAlt };
   }
 
   // ── several shifts on one sheet (lunch + dinner) ───────────────────────
@@ -290,7 +296,8 @@
   function parseShifts(text) {
     const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const blocks = splitBlocks(lines);
-    if (blocks.length < 2) return [parseSlip(text)];
+    const header = headerTime(lines);
+    if (blocks.length < 2) { const p = parseSlip(text); p.header = header; fixTimes(p); return [p]; }
     // a scrap with fewer than 2 shift numbers (an OCR misread) is not a shift: join it to its neighbour
     let groups = blocks.slice();
     for (let changed = true; changed && groups.length > 1;) {
@@ -310,12 +317,72 @@
     for (const p of parses) {
       if (!p.fields.date && date) { p.fields.date = date; p.found.date = 'same line'; p.missing = p.missing.filter(k => k !== 'date'); }
     }
+    // the time printed at the top is when the sheet was printed: the last shift's time out
+    parses[parses.length - 1].header = header;
+    parses.forEach(p => fixTimes(p));
     return parses;
+  }
+
+  // ── times that add up: time out - time in = Hours this shift ──────────
+
+  /** The clock-out time printed at the top of the slip (next to the date or the name). */
+  function headerTime(lines) {
+    for (const l of lines) {
+      if (classify(l)) break;
+      const m = l.match(/\b[0-9oO]{1,2}\s*[:;.]\s*[0-9oO]{2}\s*[AaPp]/);
+      if (m) { const t = readTime(m[0]); if (t) return t; }
+    }
+    return null;
+  }
+
+  const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+  const toTime = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
+  const length = (a, b) => ((toMin(b) - toMin(a)) % 1440 + 1440) % 1440 || 1440;
+
+  /**
+   * OCR misreads a digit now and then (8:48 as 3:48). Time in, time out, Hours this shift and the
+   * time printed at the top must agree, so: keep the reads that add up; otherwise go with the time
+   * read twice (by both passes, or as both time out and the printed time); otherwise work a
+   * missing one out from the other two. alts = the same shift from another read of the photo.
+   */
+  function fixTimes(p, alts) {
+    const rawOf = q => q.raw || { timeIn: q.fields.timeIn, timeOut: q.fields.timeOut, hours: q.fields.hoursShift, header: q.header || null };
+    p.raw = rawOf(p);
+    const all = [p.raw].concat((alts || []).map(rawOf));
+    const ins = all.map(r => r.timeIn).filter(Boolean);
+    const outs = all.map(r => r.timeOut).concat(all.map(r => r.header)).filter(Boolean);
+    const hrs = all.map(r => r.hours).filter(h => h !== null && h !== undefined && h > 0 && h <= 24);
+    const set = (k, v, how) => { if (p.fields[k] !== v) { p.fields[k] = v; p.found[k] = how; } };
+    const done = () => { p.missing = p.missing.filter(k => p.fields[k] === null || p.fields[k] === undefined); };
+    if (!hrs.length) {
+      if (p.fields.timeIn && p.fields.timeOut) { set('hoursShift', length(p.fields.timeIn, p.fields.timeOut) / 60, 'computed'); }
+      return done();
+    }
+    for (const h of hrs) for (const a of ins) for (const b of outs) {
+      if (Math.abs(length(a, b) - h * 60) <= 1) {
+        set('timeIn', a, a === p.raw.timeIn ? p.found.timeIn : 'computed');
+        set('timeOut', b, b === p.raw.timeOut ? p.found.timeOut : 'computed');
+        set('hoursShift', h, p.found.hoursShift); return done();
+      }
+    }
+    const h = hrs[0] * 60;
+    const twice = arr => arr.find(v => arr.filter(x => x === v).length >= 2);
+    const out2 = twice(outs), in2 = twice(ins);
+    if (out2) { set('timeOut', out2, out2 === p.raw.timeOut ? p.found.timeOut : 'computed'); set('timeIn', toTime(toMin(out2) - h), 'computed'); }
+    else if (in2) { set('timeIn', in2, p.found.timeIn); set('timeOut', toTime(toMin(in2) + h), 'computed'); }
+    else if (p.raw.timeIn) {
+      if (!p.raw.timeOut) set('timeOut', toTime(toMin(p.raw.timeIn) + h), 'computed');
+      else p.found.timeOut = p.found.timeIn = 'check'; // they don't add up and nothing says which is right
+    } else {
+      const b = p.raw.header || p.raw.timeOut;
+      if (b) { set('timeOut', b, b === p.raw.timeOut ? p.found.timeOut : 'computed'); set('timeIn', toTime(toMin(b) - h), 'computed'); }
+    }
+    done();
   }
 
   /** Combine two reads of the same sheet, shift by shift. */
   function mergeShiftLists(a, b) {
-    if (a.length === b.length) return a.map((p, i) => mergeParses(p, b[i]));
+    if (a.length === b.length) return a.map((p, i) => { const m = mergeParses(p, b[i]); fixTimes(m, [b[i]]); return m; });
     return b.length > a.length ? b : a; // the read that found more shifts wins
   }
 

@@ -18,6 +18,10 @@
  *                     zero for a job that isn't paid through payroll (e.g. babysitting)
  *   You keep        = total pay - deductions          (cash tips not on the slip are kept in full)
  *
+ * Banquet / party checkouts (shift.banquet): printed for a banquet account, with the whole party's
+ * tips. Your part = the slip's tips / shift.shareCount (the servers who shared it). Tips only: the
+ * hours are already on your own clock-out, so they count 0 (shift.slipHours keeps what's printed).
+ *
  * Carry Over Tips is stored but never added or subtracted: its meaning is not
  * known yet (it was $0.00 on the only real slip), so a nonzero value is flagged.
  */
@@ -162,10 +166,14 @@
   }
 
   /** Full breakdown for one shift record. */
+  /** How many servers a banquet checkout's tips are split between (1 = not split). */
+  const shareOf = s => { const n = Math.round(num(s.shareCount) || 1); return n > 1 ? n : 1; };
+
   function shiftPay(shift) {
-    const declared = num(shift.declaredTips) !== null
+    const share = shareOf(shift);
+    const declared = (num(shift.declaredTips) !== null
       ? num(shift.declaredTips)
-      : (declaredFrom(shift.chargeTips, shift.tipShare) || 0);
+      : (declaredFrom(shift.chargeTips, shift.tipShare) || 0)) / share;
     const cash = num(shift.cashTips) || 0;
     const tipIn = num(shift.tipIn) || 0;
     const hours = paidHours(shift);
@@ -178,6 +186,7 @@
     const total = round2(wages + takeHomeTips);
     return {
       declared: round2(declared),
+      share,
       cash: round2(cash),
       tipIn: round2(tipIn),
       takeHomeTips,
@@ -266,7 +275,7 @@
     for (const s of shifts) {
       const p = shiftPay(s);
       t.total += p.total; t.hours += p.hours; t.otHours += p.otHours; t.tips += p.takeHomeTips; t.wages += p.wages;
-      t.chargeTips += num(s.chargeTips) || 0; t.tipShare += num(s.tipShare) || 0;
+      t.chargeTips += (num(s.chargeTips) || 0) / p.share; t.tipShare += (num(s.tipShare) || 0) / p.share;
       t.declared += p.declared; t.cash += p.cash; t.tipIn += p.tipIn; t.sales += num(s.sales) || 0;
       const a = afterDeductions(s, rate, isTaxed ? isTaxed(s) : true);
       if (a) t.kept += a.kept;
@@ -331,7 +340,8 @@
    *                           several saved shifts: saving replaces them
    */
   function compareToSaved(shift, saved) {
-    const others = (saved || []).filter(x => x.date === shift.date && x.id !== shift.id);
+    // a banquet checkout and your own clock-out are different accounts: they never stand for each other
+    const others = (saved || []).filter(x => x.date === shift.date && x.id !== shift.id && !x.banquet === !shift.banquet);
     const sp = span(shift);
     const matches = others.filter(x => {
       const xp = span(x);
@@ -358,7 +368,7 @@
   }
 
   const api = {
-    compareToSaved, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
+    compareToSaved, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,

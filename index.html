@@ -84,6 +84,8 @@
           <label>Declared Tips <small>(Charge Tips − Tipshare)</small><input type="text" name="declaredTips" inputmode="decimal" placeholder="0.00"></label>
           <label id="carry-wrap" hidden>Carry Over Tips <small>(normally $0.00)</small><input type="text" name="carryOver" inputmode="decimal" placeholder="0.00"></label>
           <p id="tip-check" class="check"></p>
+          <label class="choice"><input type="checkbox" name="banquet"><span>Banquet or party checkout<small>Printed for a banquet account. Tips only: your hours are on your own clock-out.</small></span></label>
+          <label id="share-wrap" hidden>Split between how many servers? <small>(your part = the slip's tips ÷ this)</small><input type="text" name="shareCount" inputmode="numeric" placeholder="2"></label>
           <label>Tip in <small>(tips other staff shared with you that aren't on the slip; usually empty)</small><input type="text" name="tipIn" inputmode="decimal" placeholder="0.00"></label>
         </fieldset>
         <details class="raw" id="raw-wrap" hidden><summary>What the phone read from the photo</summary><pre id="raw-text"></pre></details>

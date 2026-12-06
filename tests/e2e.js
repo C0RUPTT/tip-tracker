@@ -10,6 +10,7 @@ const { chromium, devices } = require('playwright');
 const path = require('path');
 const fs = require('fs');
 const assert = require('assert/strict');
+const C2 = n => Math.round(n * 100) / 100;
 const TipCalcHM = h => Math.floor(Math.round(h * 60) / 60) + ':' + String(Math.round(h * 60) % 60).padStart(2, '0');
 
 const URL_ = process.env.APP_URL || 'http://localhost:8765/';
@@ -56,6 +57,22 @@ Charge Tips:        ${charge}<br><br>`;
 const DOUBLE_HTML = SLIP_HTML.replace('justify-content:center;', 'justify-content:center;align-items:flex-start;').replace(/(<div id="slip"[^>]*>)[\s\S]*?(<div style="text-align:center">\*\*\* TIP)/,
   (m, open, end) => open + block('10:58 AM', '3:02 PM', '04:04', '18:00', '$612.40', '$24.10', '$71.90', '$96.00') +
     block('4:30 PM', '9:05 PM', '04:35', '22:35', '$880.10', '$34.23', '$106.64', '$140.87') + end);
+
+// A banquet checkout, laid out like the real ones: printed for a "Banquet 1" account, full party tips.
+const BANQUET_HTML = SLIP_HTML.replace(/(<div id="slip"[^>]*>)[\s\S]*?(<div style="text-align:center">\*\*\* TIP)/, (m, open, end) => open + `
+<div style="text-align:center">Employee Clock Out</div>
+<div style="display:flex;justify-content:space-between"><span>Unit #  28</span><span>11/29/2026</span></div><br>
+<div style="display:flex;justify-content:space-between"><span>Banquet 1</span><span>08:00 PM</span></div><br>
+Job: TP Server<br>
+Time in:           6:00 PM<br>
+Time out:          8:00 PM<br>
+Hours this shift:  02:00<br>
+Hours this week:   04:58<br>
+Sales:            $720.70<br>
+Tipshare:          $30.63<br>
+Carry Over Tips:    $0.00<br>
+Declared Tips:    $119.37<br>
+Charge Tips:      $150.00<br>` + end);
 
 async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   const p = await browser.newPage({ viewport: { width: 470, height: 860 }, deviceScaleFactor: 2 });
@@ -433,7 +450,32 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   let sum = await page.evaluate(() => TipCalc.summarize(Store.all().filter(s => s.date === '2026-11-29')));
   assert.equal(sum.count, 3);
   assert.equal(TipCalcHM(sum.hours), '8:39');              // 4:04 + 4:35, the banquet's 2:30 not again
-  assert.equal(sum.tips, 71.9 + 20 + 106.64 + 120);       // its $120 declared tips are added
+  assert.equal(sum.tips, C2(71.9 + 20 + 106.64 + 120));       // its $120 declared tips are added
+  // a banquet slip (full party tips, shared with another server) during the dinner shift: no question asked,
+  // half the tips are added, no hours
+  const bq = await makeSlip(browser, BANQUET_HTML, 'sample-banquet.png');
+  await page.click('text=+ Add a shift');
+  await page.setInputFiles('#photo-library', bq);
+  await page.waitForSelector('[data-step="slip"]:not([hidden])', { timeout: 120000 });
+  assert.equal(await page.isChecked('#form-slip [name=banquet]'), true);
+  assert.equal(await v('shareCount'), '2');
+  assert.deepEqual([await v('timeIn'), await v('timeOut'), await v('declaredTips'), await v('hoursWeek')], ['18:00', '20:00', '119.37', '']);
+  assert.match(await page.textContent('#tip-check'), /\$119\.37 ÷ 2 = \$59\.69/);
+  await page.screenshot({ path: path.join(OUT, '21-banquet-slip.png'), fullPage: true });
+  await page.click('#form-slip button[type=submit]');
+  assert.equal(await page.isVisible('[data-step="cash"]'), true, 'no overlap question for a banquet slip');
+  await page.click('text=No extra cash ($0)');
+  await page.click('#form-wage button[type=submit]');
+  const rq = await page.textContent('#review');
+  assert.match(rq, /\$119\.37 split 2 ways/);
+  assert.match(rq, /Banquet checkout: tips only, your part of a 2-way split/);
+  await page.screenshot({ path: path.join(OUT, '22-banquet-review.png'), fullPage: true });
+  await page.click('text=Save shift');
+  sum = await page.evaluate(() => TipCalc.summarize(Store.all().filter(s => s.date === '2026-11-29')));
+  assert.equal(sum.count, 4);
+  assert.equal(TipCalcHM(sum.hours), '8:39');
+  assert.equal(sum.tips, C2(71.9 + 20 + 106.64 + 120 + 59.69));
+
   // delete the dinner shift: the banquet's time is no longer shared, so it counts again
   const dinnerId = await page.evaluate(() => Store.all().find(s => s.timeIn === '16:30').id);
   await page.click(`#recent .shift-row[data-id="${dinnerId}"]`);
