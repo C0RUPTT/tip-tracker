@@ -576,3 +576,14 @@ test('position suggestions: most used and most recent first, matched as you type
   assert.deepEqual(names('zz'), []);
   assert.deepEqual(C.jobSuggestions([], '', '2026-12-06'), []);
 });
+
+test('a misread year on a slip: never in the future, never years ago', () => {
+  const T = '2026-12-06';
+  assert.equal(C.fixSlipYear('2028-12-05', T), '2026-12-05');   // 6 read as 8
+  assert.equal(C.fixSlipYear('2020-12-05', T), '2026-12-05');   // 6 read as 0
+  assert.equal(C.fixSlipYear('2026-12-05', T), '2026-12-05');   // fine
+  assert.equal(C.fixSlipYear('2026-12-07', T), '2026-12-07');   // tomorrow is allowed (time zones)
+  assert.equal(C.fixSlipYear('2028-12-20', T), '2025-12-20');   // this year's 12/20 hasn't happened yet
+  assert.equal(C.fixSlipYear('2025-06-01', T), '2025-06-01');   // last year: fine
+  assert.equal(C.fixSlipYear('2029-02-29', '2026-03-10'), '2029-02-29'); // no such day lately: left for you to fix
+});

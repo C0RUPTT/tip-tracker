@@ -360,6 +360,26 @@
     return { action: 'overlap', matches, suggest };
   }
 
+  // ── a misread year on the slip (2026 read as 2028 or 2020) ──────────
+  /**
+   * A clock-out slip can't be from the future, and you log slips within a year or so. If the date is
+   * after tomorrow, or more than a year before this year, keep the month and day and use the latest
+   * year that isn't in the future. Otherwise returns the date unchanged.
+   */
+  function fixSlipYear(iso, todayISO) {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+    const today = parseISODate(todayISO || toISODate(new Date()));
+    const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate() + 1);
+    const y = today.getFullYear(), d = parseISODate(iso);
+    if (d <= tomorrow && d.getFullYear() >= y - 1) return iso;
+    const md = iso.slice(5);
+    for (const year of [y, y - 1]) {
+      const c = year + '-' + md, cd = parseISODate(c);
+      if (toISODate(cd) === c && cd <= tomorrow) return c; // (Feb 29 only in leap years)
+    }
+    return iso;
+  }
+
   // ── position suggestions ("TP Server") ────────────────────────────────
   /**
    * Positions you've saved before, best first: each shift counts for one, losing half its weight
@@ -416,7 +436,7 @@
   }
 
   const api = {
-    compareToSaved, banquetHome, jobSuggestions, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
+    compareToSaved, banquetHome, fixSlipYear, jobSuggestions, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,
