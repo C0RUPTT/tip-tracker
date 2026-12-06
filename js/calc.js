@@ -360,6 +360,35 @@
     return { action: 'overlap', matches, suggest };
   }
 
+  // ── position suggestions ("TP Server") ────────────────────────────────
+  /**
+   * Positions you've saved before, best first: each shift counts for one, losing half its weight
+   * every 30 days, so the ones you use often AND lately come first. typed = what's in the box so far:
+   * empty -> your top ones; otherwise ones starting with it, then ones containing it (any case).
+   * The exact text already typed isn't suggested again. Returns [{ name, uses, score }].
+   */
+  function jobSuggestions(shifts, typed, todayISO, limit) {
+    const today = parseISODate(todayISO || toISODate(new Date()));
+    const byKey = new Map();
+    for (const s of shifts || []) {
+      const name = String(s.job || '').trim().replace(/\s+/g, ' ');
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const days = Math.max(0, (today - parseISODate(s.date)) / 864e5);
+      const e = byKey.get(key) || { name, uses: 0, score: 0, last: '' };
+      e.uses++; e.score += Math.pow(0.5, days / 30);
+      if (s.date >= e.last) { e.last = s.date; e.name = name; } // the latest spelling wins
+      byKey.set(key, e);
+    }
+    const q = String(typed || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const rank = e => (!q ? 0 : e.name.toLowerCase().startsWith(q) ? 0 : e.name.toLowerCase().split(' ').some(w => w.startsWith(q)) ? 1 : 2);
+    return Array.from(byKey.values())
+      .filter(e => !q || (e.name.toLowerCase().includes(q) && e.name.toLowerCase() !== q))
+      .sort((a, b) => rank(a) - rank(b) || b.score - a.score || a.name.localeCompare(b.name))
+      .slice(0, limit || (q ? 4 : 3))
+      .map(e => ({ name: e.name, uses: e.uses, score: Math.round(e.score * 1000) / 1000 }));
+  }
+
   /**
    * Which day does a banquet slip belong to? A banquet always happens during one of your own shifts.
    * If none of your shifts on its date covers its times, but exactly one shift within a week does
@@ -387,7 +416,7 @@
   }
 
   const api = {
-    compareToSaved, banquetHome, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
+    compareToSaved, banquetHome, jobSuggestions, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,

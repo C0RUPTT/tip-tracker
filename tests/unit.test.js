@@ -557,3 +557,22 @@ test('day totals: a banquet adds its tips to the day and is part of a shift, not
   assert.ok(withB.effectiveHourly > without.effectiveHourly);
   assert.equal(C.summarize([banquet]).count, 1); // a banquet with no shift logged that day still counts as one
 });
+
+test('position suggestions: most used and most recent first, matched as you type', () => {
+  const sh = (date, job) => ({ date, job });
+  const shifts = [
+    sh('2026-12-05', 'TP Server'), sh('2026-12-04', 'TP Server'), sh('2026-12-01', 'tp server'), sh('2026-11-28', 'TP Server'),
+    sh('2026-12-05', 'Banquet Server'),
+    sh('2026-06-01', 'Host'), sh('2026-06-02', 'Host'), sh('2026-06-03', 'Host'), sh('2026-06-04', 'Host'), sh('2026-06-05', 'Host'), // many, but long ago
+    sh('2026-12-02', 'Bartender'), sh('2026-12-03', ''),
+  ];
+  const names = (t, n) => C.jobSuggestions(shifts, t, '2026-12-06', n).map(j => j.name);
+  assert.deepEqual(names(''), ['TP Server', 'Banquet Server', 'Bartender']);          // empty box: top 3 (one use yesterday beats one use 4 days ago)
+  assert.equal(C.jobSuggestions(shifts, '', '2026-12-06')[0].uses, 4);                 // any capitalisation is the same job
+  assert.deepEqual(names('b'), ['Banquet Server', 'Bartender']);
+  assert.deepEqual(names('ser'), ['TP Server', 'Banquet Server']);                     // a word starting with it
+  assert.deepEqual(names('ho'), ['Host']);
+  assert.deepEqual(names('TP Server'), []);                                            // already typed: nothing to suggest
+  assert.deepEqual(names('zz'), []);
+  assert.deepEqual(C.jobSuggestions([], '', '2026-12-06'), []);
+});

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.7.1';
+  const APP_VERSION = '1.8.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -337,11 +337,43 @@
     return show('home');
   }
 
+  // ── position box: suggestions above the keyboard, ranked by how often and how lately used ──
+  const chipBar = $('#job-chips');
+  function renderJobChips() {
+    if (document.activeElement !== fSlip.job) { chipBar.hidden = true; return; }
+    const list = C.jobSuggestions(Store.all(), fSlip.job.value, today());
+    chipBar.innerHTML = list.map(j => `<button type="button" data-job-chip="${esc(j.name)}">${esc(j.name)}${j.uses > 1 ? `<small>×${j.uses}</small>` : ''}</button>`).join('');
+    chipBar.hidden = !list.length;
+    placeChips();
+  }
+  /** Sit right above the keyboard: the visual viewport is what's left of the screen above it. */
+  function placeChips() {
+    const vv = window.visualViewport;
+    const covered = vv ? Math.max(0, window.innerHeight - (vv.offsetTop + vv.height)) : 0;
+    chipBar.style.bottom = covered + 'px';
+  }
+  if (window.visualViewport) { visualViewport.addEventListener('resize', placeChips); visualViewport.addEventListener('scroll', placeChips); }
+  fSlip.job.addEventListener('focus', renderJobChips);
+  fSlip.job.addEventListener('input', renderJobChips);
+  fSlip.job.addEventListener('blur', () => setTimeout(renderJobChips, 0));
+  // keep the keyboard up while a chip is tapped, then fill the box
+  chipBar.addEventListener('pointerdown', e => { if (e.target.closest('[data-job-chip]')) e.preventDefault(); });
+  chipBar.addEventListener('mousedown', e => e.preventDefault());
+  chipBar.addEventListener('click', e => {
+    const b = e.target.closest('[data-job-chip]');
+    if (!b) return;
+    fSlip.job.value = b.dataset.jobChip;
+    fSlip.job.closest('label').classList.remove('needs');
+    fSlip.job.blur();
+    chipBar.hidden = true;
+  });
+
   function fillSlipForm() {
     const d = wiz.draft;
     fSlip.breakMinutes.value = d.breakMinutes ? d.breakMinutes : '';
     fSlip.date.value = d.date || '';
     fSlip.job.value = d.job || '';
+    fSlip.job.placeholder = (C.jobSuggestions(Store.all(), '', today())[0] || { name: 'TP Server' }).name;
     fSlip.timeIn.value = d.timeIn || '';
     fSlip.timeOut.value = d.timeOut || '';
     const slipHours = C.slipHoursOf(d); // the slip's own hours, even if some are counted on another shift

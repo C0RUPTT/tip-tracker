@@ -231,3 +231,10 @@ label.inline-money > .money-box input { width: 110px; }
 .overlap .choice, .tips .choice { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; margin: 10px 0 0; }
 .overlap .choice input, .tips .choice input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
 .overlap .choice small, .tips .choice small { display: block; opacity: .85; }
+
+/* position suggestions: a row of chips just above the keyboard, like predictive text */
+.chip-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; gap: 8px; overflow-x: auto;
+  padding: 8px 10px; background: var(--bg); border-top: 1px solid var(--line, #ddd); box-shadow: 0 -2px 8px rgba(0,0,0,.08); }
+.chip-bar button { flex: none; border: 1px solid var(--accent); background: var(--accent-soft); color: var(--text); border-radius: 18px;
+  padding: 8px 14px; font: inherit; font-size: 16px; font-weight: 600; white-space: nowrap; }
+.chip-bar button small { font-weight: 400; opacity: .7; margin-left: 4px; }
