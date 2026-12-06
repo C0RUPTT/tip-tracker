@@ -472,7 +472,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.screenshot({ path: path.join(OUT, '22-banquet-review.png'), fullPage: true });
   await page.click('text=Save shift');
   sum = await page.evaluate(() => TipCalc.summarize(Store.all().filter(s => s.date === '2026-11-29')));
-  assert.equal(sum.count, 4);
+  assert.equal(sum.count, 3); // the banquet is part of the dinner shift, not one more shift
   assert.equal(TipCalcHM(sum.hours), '8:39');
   assert.equal(sum.tips, C2(71.9 + 20 + 106.64 + 120 + 59.69));
 
@@ -482,6 +482,31 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('[data-action=delete]');
   assert.equal(await page.evaluate(() => Store.all().find(s => s.timeIn === '17:00').hours), 2.5);
   assert.equal(await page.evaluate(() => Store.all().find(s => s.timeIn === '17:00').slipHours), undefined);
+
+  // ── bug report: a banquet saved on the wrong day (12/06) by v1.7 is moved back to its shift's day when the app opens ──
+  await page.evaluate(() => {
+    Store.eraseAll();
+    const j = Store.jobs()[0].id;
+    Store.upsert({ jobId: j, date: '2026-12-05', timeIn: '12:45', timeOut: '16:06', hours: 3.35, wage: 16.8, declaredTips: 27.43, cashTips: 0 });
+    Store.upsert({ jobId: j, date: '2026-12-05', timeIn: '16:28', timeOut: '20:53', hours: 4 + 25 / 60, wage: 16.8, declaredTips: 29.85, cashTips: 0 });
+    Store.upsert({ jobId: j, date: '2026-12-06', banquet: true, shareCount: 2, timeIn: '18:34', timeOut: '20:48', slipHours: 2 + 14 / 60, hours: 0, wage: 16.8, declaredTips: 119.37, chargeTips: 150, tipShare: 30.63, cashTips: 0 });
+  });
+  await page.reload();
+  assert.match(await page.textContent('#toast'), /Moved your banquet slip \(6:34 PM–8:48 PM\) from Sun 12\/6 to Sat 12\/5/);
+  assert.deepEqual(await page.evaluate(() => Store.all().map(s => s.date)), ['2026-12-05', '2026-12-05', '2026-12-05']);
+  await page.click('.tabbar >> text=Calendar');
+  while ((await page.textContent('#month-label')) !== 'December 2026') await page.click('[data-action=next-month]');
+  await page.click('[data-day="2026-12-05"]');
+  const rows = await page.$$eval('#day-shifts .shift-row', els => els.map(e => e.textContent.replace(/\s+/g, ' ')));
+  assert.equal(rows.length, 3, 'both regular shifts and the banquet show on Saturday');
+  assert.ok(rows.some(r => /Banquet ÷2/.test(r) && /\$59\.69/.test(r)));
+  assert.match(await page.textContent('[data-day="2026-12-05"]'), /\$/);
+  await page.screenshot({ path: path.join(OUT, '23-calendar-banquet.png'), fullPage: true });
+  const dayOk = await page.evaluate(() => {
+    const s = TipCalc.summarize(Store.all().filter(x => x.date === '2026-12-05'));
+    return { tips: s.tips, hours: TipCalc.formatHM(s.hours), count: s.count };
+  });
+  assert.deepEqual(dayOk, { tips: 116.97, hours: '7:46', count: 2 });
 
   // ── offline: service worker ──
   await page.reload();

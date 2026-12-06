@@ -282,8 +282,11 @@
     }
     const hasRate = rate !== null && rate !== undefined;
     for (const k of Object.keys(t)) if (k !== 'hours' && k !== 'otHours') t[k] = round2(t[k]);
+    // a banquet is part of the shift it happened in, not one more shift (unless that shift isn't logged)
+    const workedDays = new Set(shifts.filter(s => !s.banquet).map(s => s.date));
+    const count = shifts.filter(s => !s.banquet || !workedDays.has(s.date)).length;
     return Object.assign(t, {
-      count: shifts.length,
+      count,
       effectiveHourly: t.hours ? round2(t.total / t.hours) : null,
       kept: hasRate ? t.kept : null,
       keptHourly: hasRate && t.hours ? round2(t.kept / t.hours) : null,
@@ -358,6 +361,22 @@
   }
 
   /**
+   * Which day does a banquet slip belong to? A banquet always happens during one of your own shifts.
+   * If none of your shifts on its date covers its times, but exactly one shift within a week does
+   * (its date was misread, 12/05 as 12/06, or it was typed in on a later day), returns that date.
+   * Otherwise null (it's where it should be, or we can't tell).
+   */
+  function banquetHome(banquet, shifts) {
+    if (!banquet.banquet || !span(banquet) || banquet.dateConfirmed) return null;
+    const len = span(banquet)[1] - span(banquet)[0];
+    const covers = x => !x.banquet && overlapMinutes(Object.assign({}, banquet, { date: x.date }), x) >= len / 2;
+    if ((shifts || []).some(x => x.date === banquet.date && covers(x))) return null;
+    const near = d => Math.abs(parseISODate(d) - parseISODate(banquet.date)) <= 7 * 864e5;
+    const dates = Array.from(new Set((shifts || []).filter(x => x.date !== banquet.date && near(x.date) && covers(x)).map(x => x.date)));
+    return dates.length === 1 ? dates[0] : null;
+  }
+
+  /**
    * Saving a slip as extra tips during shift(s) it overlaps: the shorter of each pair gives up the
    * shared time. Returns { own: [ids this shift gives time to], shrink: [ids that give time to it] }.
    */
@@ -368,7 +387,7 @@
   }
 
   const api = {
-    compareToSaved, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
+    compareToSaved, banquetHome, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,
