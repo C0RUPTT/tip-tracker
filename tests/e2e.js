@@ -10,6 +10,7 @@ const { chromium, devices } = require('playwright');
 const path = require('path');
 const fs = require('fs');
 const assert = require('assert/strict');
+const TipCalcHM = h => Math.floor(Math.round(h * 60) / 60) + ':' + String(Math.round(h * 60) % 60).padStart(2, '0');
 
 const URL_ = process.env.APP_URL || 'http://localhost:8765/';
 const OUT = path.join(__dirname, 'screenshots');
@@ -406,6 +407,39 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   assert.match(await page.textContent('#toast'), /saved 1 shift\. Already saved, not added again: Sun 11\/29 10:58 AM–3:02 PM/);
   day = await page.evaluate(() => Store.all().map(s => [s.timeIn, s.cashTips]));
   assert.deepEqual(day, [['16:30', 0], ['10:58', 20]]);
+
+  // ── a banquet with its own checkout, in the middle of the dinner shift: tips added, time counted once ──
+  await page.click('text=+ Add a shift');
+  await page.click('text=Type it in');
+  await page.fill('#form-slip [name=date]', '2026-11-29');
+  await page.fill('#form-slip [name=timeIn]', '17:00');
+  await page.fill('#form-slip [name=timeOut]', '19:30');
+  await page.fill('#form-slip [name=hours]', '230');
+  await page.fill('#form-slip [name=chargeTips]', '150');
+  await page.fill('#form-slip [name=tipShare]', '30');
+  await page.click('#form-slip button[type=submit]');
+  assert.match(await page.textContent('#slip-error'), /overlap a shift you already saved/);
+  assert.match(await page.textContent('#dup-note'), /Sun 11\/29 4:30 PM–9:05 PM/);
+  assert.equal(await page.inputValue('#dup-note input:checked'), 'extra');
+  await page.screenshot({ path: path.join(OUT, '19-banquet-choice.png') });
+  await page.click('#form-slip button[type=submit]');
+  await page.click('text=No extra cash ($0)');
+  await page.click('#form-wage button[type=submit]');
+  const rb = await page.textContent('#review');
+  assert.match(rb, /2:30 on the slip, 0:00 counted. You were already on the clock/);
+  await page.screenshot({ path: path.join(OUT, '20-banquet-review.png'), fullPage: true });
+  await page.click('text=Save shift');
+  assert.match(await page.textContent('#toast'), /time not counted twice/);
+  let sum = await page.evaluate(() => TipCalc.summarize(Store.all().filter(s => s.date === '2026-11-29')));
+  assert.equal(sum.count, 3);
+  assert.equal(TipCalcHM(sum.hours), '8:39');              // 4:04 + 4:35, the banquet's 2:30 not again
+  assert.equal(sum.tips, 71.9 + 20 + 106.64 + 120);       // its $120 declared tips are added
+  // delete the dinner shift: the banquet's time is no longer shared, so it counts again
+  const dinnerId = await page.evaluate(() => Store.all().find(s => s.timeIn === '16:30').id);
+  await page.click(`#recent .shift-row[data-id="${dinnerId}"]`);
+  await page.click('[data-action=delete]');
+  assert.equal(await page.evaluate(() => Store.all().find(s => s.timeIn === '17:00').hours), 2.5);
+  assert.equal(await page.evaluate(() => Store.all().find(s => s.timeIn === '17:00').slipHours), undefined);
 
   // ── offline: service worker ──
   await page.reload();

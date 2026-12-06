@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.6.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -133,7 +133,7 @@
   // ── add / edit wizard ──────────────────────────────────────────────────
   const STEPS = ['source', 'slip', 'cash', 'wage', 'review'];
   const STEP_NAMES = { source: 'Slip', slip: 'Check', cash: 'Cash', wage: 'Wage', review: 'Save' };
-  const wiz = { step: 'source', draft: {}, editing: false, declaredTouched: false, hoursTouched: false, ocr: null, replaceIds: [] };
+  const wiz = { step: 'source', draft: {}, editing: false, declaredTouched: false, hoursTouched: false, ocr: null, overlap: null, shrinkIds: [] };
   const fSlip = $('#form-slip'), fCash = $('#form-cash'), fWage = $('#form-wage');
   const MONEY_FIELDS = ['sales', 'chargeTips', 'tipShare', 'declaredTips', 'carryOver', 'tipIn'];
 
@@ -150,7 +150,7 @@
     wiz.declaredTouched = !!existing;
     wiz.hoursTouched = !!existing;
     wiz.ocr = null;
-    wiz.replaceIds = [];
+    wiz.overlap = null; wiz.shrinkIds = [];
     $('#dup-note').hidden = true;
     $('#slip-thumb').hidden = true; $('#raw-wrap').hidden = true;
     $$('#form-slip .needs, #form-slip .computed').forEach(el => el.classList.remove('needs', 'computed'));
@@ -283,6 +283,44 @@
     }
   }
 
+  /**
+   * Shifts that share time with another (a banquet checkout during the regular shift) count only
+   * the time that isn't shared. Re-work them for a day after a save, edit or delete.
+   */
+  function recalcOverlaps(date) {
+    for (const x of Store.all().filter(s => s.date === date && s.overlapIds && s.overlapIds.length)) {
+      const partners = x.overlapIds.map(id => Store.get(id)).filter(Boolean);
+      const y = Object.assign({}, x, { overlapIds: partners.map(p => p.id) });
+      if (partners.length) y.hours = C.countedHours(x, partners);
+      else { y.hours = C.slipHoursOf(x); delete y.slipHours; delete y.overlapIds; }
+      if (y.hours !== x.hours || !y.overlapIds || y.overlapIds.length !== x.overlapIds.length) Store.upsert(y);
+    }
+  }
+
+  /** The "what is this slip?" choice when its times overlap a saved shift. */
+  function renderOverlap() {
+    const o = wiz.overlap, old = o.ids.map(id => Store.get(id)).filter(Boolean);
+    const list = old.map(x => `<b>${esc(shiftLabel(x))}</b> (${C.money(C.shiftPay(x).total)})`).join(' and ');
+    const opt = (v, title, sub) => `<label class="choice"><input type="radio" name="overlapChoice" value="${v}" ${o.choice === v ? 'checked' : ''}><span>${title}<small>${sub}</small></span></label>`;
+    $('#dup-note').innerHTML = `⚠️ These times overlap ${old.length === 1 ? 'a shift' : 'shifts'} you already saved: ${list}. What is this slip?` +
+      opt('extra', 'Extra tips during that shift', 'A banquet or party with its own checkout. Its tips are added; the time you were already on the clock is counted once.') +
+      opt('replace', `The same shift: replace the saved one${old.length === 1 ? '' : 's'}`, 'For a reprinted slip, or one slip that covers them all. Cash you typed for them is kept.') +
+      opt('skip', 'Already counted: don\'t save this', 'Its tips are already in the saved shift.');
+    $('#dup-note').hidden = false;
+  }
+  $('#dup-note').addEventListener('change', e => {
+    if (e.target.name === 'overlapChoice' && wiz.overlap) { wiz.overlap.choice = e.target.value; $('#slip-error').textContent = ''; }
+  });
+
+  /** Leave this slip without saving: the next one in a batch, else Home. */
+  function skipThis(msg) {
+    wiz.editing = false;
+    if (inBatch()) return nextInBatch(msg);
+    endBatch();
+    if (msg !== 'Skipped') toast(msg);
+    return show('home');
+  }
+
   function fillSlipForm() {
     const d = wiz.draft;
     fSlip.breakMinutes.value = d.breakMinutes ? d.breakMinutes : '';
@@ -290,7 +328,8 @@
     fSlip.job.value = d.job || '';
     fSlip.timeIn.value = d.timeIn || '';
     fSlip.timeOut.value = d.timeOut || '';
-    fSlip.hours.value = d.hours != null ? C.formatHM(d.hours) : '';
+    const slipHours = C.slipHoursOf(d); // the slip's own hours, even if some are counted on another shift
+    fSlip.hours.value = slipHours != null ? C.formatHM(slipHours) : '';
     fSlip.hoursWeek.value = C.num(d.hoursWeek) != null ? C.formatHM(C.num(d.hoursWeek)) : '';
     refreshHoursHints();
     for (const k of MONEY_FIELDS) fSlip[k].value = d[k] != null ? Number(d[k]).toFixed(2) : '';
@@ -366,12 +405,51 @@
     if (money.declaredTips === null && money.chargeTips !== null) money.declaredTips = C.declaredFrom(money.chargeTips, money.tipShare);
     if (money.declaredTips === null && wiz.ocr) return (err.textContent = 'Declared Tips wasn\'t found on the photo. Please type it (or Charge Tips and Tipshare). Use 0 if there were none.');
     if (money.declaredTips === null) money.declaredTips = 0; // e.g. babysitting: no slip tips
-    const dup = Store.all().find(x => x.id !== wiz.draft.id && !wiz.replaceIds.includes(x.id) && x.date === fSlip.date.value && x.jobId === wiz.draft.jobId &&
-      (!fSlip.timeIn.value || !x.timeIn || x.timeIn === fSlip.timeIn.value));
-    if (dup && !confirm(`You already saved a shift on ${prettyDate(dup.date)}${dup.timeIn ? ' starting ' + prettyTime(dup.timeIn) : ''} (${C.money(C.shiftPay(dup).total)}). Is this a different shift?`)) return;
-    Object.assign(wiz.draft, money, {
+    const slip = Object.assign({}, wiz.draft, money, {
       date: fSlip.date.value, job: fSlip.job.value.trim(), timeIn: fSlip.timeIn.value, timeOut: fSlip.timeOut.value, hours, hoursWeek, breakMinutes,
     });
+    delete slip.slipHours;
+    if (wiz.editing) {
+      // a shift that shares time with another keeps giving up that time
+      const partners = (slip.overlapIds || []).map(id => Store.get(id)).filter(Boolean);
+      if (partners.length) { slip.slipHours = hours; slip.hours = C.countedHours(slip, partners); }
+    } else {
+      // overlapping a saved shift? Never count anything twice: you choose what this slip is
+      const cmp = C.compareToSaved(slip, Store.all());
+      if (cmp.action === 'skip') return (err.textContent = `You already saved this shift (${shiftLabel(cmp.matches[0])}, ${C.money(C.shiftPay(cmp.matches[0]).total)}). Tap ${$('#cancel-btn').textContent} instead.`);
+      if (cmp.action === 'new') { wiz.overlap = null; $('#dup-note').hidden = true; delete slip.overlapIds; }
+      else {
+        const ids = cmp.matches.map(x => x.id);
+        if (!wiz.overlap || ids.join() !== wiz.overlap.ids.join()) {
+          wiz.overlap = { ids, choice: cmp.suggest };
+          renderOverlap();
+          $('#dup-note').scrollIntoView({ block: 'center' });
+          return (err.textContent = 'These times overlap a shift you already saved. Choose what this slip is (above), then tap Next.');
+        }
+        const choice = wiz.overlap.choice, old = cmp.matches;
+        if (choice === 'skip') return skipThis('Not saved: it was already counted');
+        wiz.shrinkIds = [];
+        delete slip.overlapIds;
+        slip.jobId = old[0].jobId;
+        if (choice === 'replace' && slip.cashTips == null) {
+          // keep the cash, tip in and break you typed for the shift(s) being replaced
+          const add = k => old.some(x => C.num(x[k]) !== null) ? C.round2(old.reduce((t, x) => t + (C.num(x[k]) || 0), 0)) : undefined;
+          slip.cashTips = add('cashTips'); slip.tipIn = add('tipIn');
+          if (!breakMinutes) slip.breakMinutes = old.reduce((t, x) => t + (x.breakMinutes || 0), 0);
+        }
+        if (choice === 'extra') {
+          // extra tips during a shift (banquet, party): the shorter one gives up the shared time
+          const split = C.splitOverlap(slip, old);
+          wiz.shrinkIds = split.shrink;
+          if (split.own.length) {
+            slip.overlapIds = split.own; slip.slipHours = hours;
+            slip.hours = C.countedHours(slip, split.own.map(id => Store.get(id)));
+            if (breakMinutes / 60 > slip.hours) slip.breakMinutes = 0; // the break was taken on the other shift
+          }
+        }
+      }
+    }
+    wiz.draft = slip;
     goStep('cash'); // ALWAYS ask for cash right after the card tips
   });
 
@@ -432,6 +510,7 @@
       <div class="kv"><span>Job</span><b>${esc(job.name)}</b></div>
       ${s.job ? `<div class="kv"><span>Position</span><b>${esc(s.job)}</b></div>` : ''}
       ${s.timeIn || s.timeOut ? `<div class="kv"><span>Time</span><b>${prettyTime(s.timeIn)} – ${prettyTime(s.timeOut)}</b></div>` : ''}
+      ${C.num(s.slipHours) !== null && Math.abs(C.num(s.slipHours) - C.num(s.hours)) > 0.001 ? `<p class="notice">Hours: ${C.formatHM(C.num(s.slipHours))} on the slip, <b>${C.formatHM(C.num(s.hours))} counted</b>. You were already on the clock for your ${(s.overlapIds || []).map(id => Store.get(id) || (wiz.draft.id === id ? wiz.draft : null)).filter(Boolean).map(x => esc(shiftLabel(x))).join(' and ') || 'other'} shift then, so that time isn't counted twice.</p>` : ''}
       ${C.num(s.sales) !== null ? `<div class="kv"><span>Sales</span><b>${C.money(C.num(s.sales))}</b></div>` : ''}
       ${C.num(s.carryOver) ? `<div class="kv"><span>Carry Over Tips</span><b>${C.money(C.num(s.carryOver))}</b></div>` : ''}
       ${s.note ? `<div class="kv"><span>Note</span><b>${esc(s.note)}</b></div>` : ''}`;
@@ -441,10 +520,18 @@
 
   function save() {
     const editing = wiz.editing;
+    const ov = !editing && wiz.overlap ? wiz.overlap : null;
     // this slip covers shifts saved before (e.g. a lunch slip, now on the lunch + dinner sheet): replace them
-    const replaced = wiz.replaceIds.map(id => Store.get(id)).filter(Boolean);
+    const replaced = ov && ov.choice === 'replace' ? ov.ids.map(id => Store.get(id)).filter(Boolean) : [];
     for (const r of replaced) Store.remove(r.id);
     const s = Store.upsert(wiz.draft);
+    // extra tips during a longer shift saved before: that shift now gives up the shared time instead
+    for (const id of wiz.shrinkIds) {
+      const m = Store.get(id);
+      if (!m) continue;
+      Store.upsert(Object.assign({}, m, { slipHours: C.slipHoursOf(m), overlapIds: Array.from(new Set((m.overlapIds || []).concat(s.id))) }));
+    }
+    recalcOverlaps(s.date);
     for (const r of replaced) if (r.jobId !== s.jobId) recalcOvertime(r.jobId);
     if (wiz.prevJobId && wiz.prevJobId !== s.jobId) recalcOvertime(wiz.prevJobId);
     recalcOvertime(s.jobId);
@@ -456,7 +543,7 @@
     wiz.editing = false;
     if (inBatch()) { batch.saved++; return nextInBatch('Saved: ' + C.money(C.shiftPay(s).total)); }
     endBatch();
-    toast(editing ? 'Shift updated' : (replaced.length ? 'Shift saved in place of the one already there: ' : 'Shift saved: ') + C.money(C.shiftPay(s).total));
+    toast(editing ? 'Shift updated' : (replaced.length ? 'Shift saved in place of the one already there: ' : ov && ov.choice === 'extra' ? 'Extra tips saved, time not counted twice: ' : 'Shift saved: ') + C.money(C.shiftPay(Store.get(s.id)).total));
     show('home');
   }
 
@@ -521,7 +608,7 @@
         const d = draftFrom(batch.shifts[batch.part].fields);
         const cmp = C.compareToSaved(d, Store.all());
         if (cmp.action === 'skip') { batch.skipped.push(shiftLabel(d)); continue; }
-        if (cmp.action === 'replace') wiz.replaceIds = cmp.matches.map(x => x.id);
+        if (cmp.action === 'overlap') wiz.overlap = { ids: cmp.matches.map(x => x.id), choice: cmp.suggest };
         return applyRead(res, file, batch.shifts[batch.part]);
       }
       batch.part = batch.shifts.length - 1;
@@ -553,17 +640,7 @@
     wiz.ocr = { text: res.text, parsed };
     const f = parsed.fields;
     Object.assign(wiz.draft, draftFrom(f));
-    if (wiz.replaceIds.length) {
-      // this slip covers shift(s) already saved: saving replaces them, and keeps the cash you typed for them
-      const old = wiz.replaceIds.map(id => Store.get(id));
-      const add = k => old.some(x => C.num(x[k]) !== null) ? C.round2(old.reduce((t, x) => t + (C.num(x[k]) || 0), 0)) : undefined;
-      wiz.draft.cashTips = add('cashTips'); wiz.draft.tipIn = add('tipIn');
-      wiz.draft.breakMinutes = old.reduce((t, x) => t + (x.breakMinutes || 0), 0) || undefined;
-      wiz.draft.jobId = old[0].jobId;
-      const n = old.length;
-      $('#dup-note').innerHTML = `⚠️ This slip covers ${n === 1 ? 'a shift' : n + ' shifts'} you already saved (${old.map(x => esc(shiftLabel(x)) + ', ' + C.money(C.shiftPay(x).total)).join('; ')}) with different numbers. Saving <b>replaces ${n === 1 ? 'it' : 'them'}</b>, so nothing is counted twice.`;
-      $('#dup-note').hidden = false;
-    }
+    if (wiz.overlap) renderOverlap();
     wiz.declaredTouched = f.declaredTips !== null; wiz.hoursTouched = f.hoursShift !== null;
     fillSlipForm();
     const map = { hoursShift: 'hours' };
@@ -858,11 +935,7 @@
       case 'add': return startAdd(null);
       case 'manual': wiz.draft.source = 'manual'; wiz.ocr = null; fillSlipForm(); return goStep('slip');
       case 'back': return back();
-      case 'cancel':
-        wiz.editing = false;
-        if (inBatch()) return nextInBatch('Skipped');
-        endBatch();
-        return show('home');
+      case 'cancel': return skipThis('Skipped');
       case 'cash-zero': fCash.cashTips.value = '0'; return fCash.requestSubmit ? fCash.requestSubmit() : fCash.dispatchEvent(new Event('submit', { cancelable: true }));
       case 'save': return save();
       case 'ot-auto': wiz.draft.otManual = false; return prepareOvertime();
@@ -893,7 +966,7 @@
       case 'close': return closeDetail();
       case 'edit': { closeDetail(); return startAdd(Store.get(detailId)); }
       case 'delete':
-        if (confirm('Delete this shift? This cannot be undone.')) { const gone = Store.get(detailId); Store.remove(detailId); if (gone) recalcOvertime(gone.jobId); closeDetail(); show(current); toast('Shift deleted'); }
+        if (confirm('Delete this shift? This cannot be undone.')) { const gone = Store.get(detailId); Store.remove(detailId); if (gone) { recalcOverlaps(gone.date); recalcOvertime(gone.jobId); } closeDetail(); show(current); toast('Shift deleted'); }
         return;
       case 'backup':
         if (await shareOrDownload('tip-tracker-backup-' + today() + '.json', 'application/json', Store.exportJSON())) {

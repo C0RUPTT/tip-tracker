@@ -398,13 +398,13 @@ test('no double counting: scanning a shift that is already saved', () => {
   assert.equal(C.compareToSaved(Object.assign(read(lunch), { date: '2026-11-30' }), [lunch]).action, 'new');
   // same shift, numbers changed (slip reprinted later): replaces the saved one
   const r = C.compareToSaved(Object.assign(read(lunch), { declaredTips: 80, chargeTips: 104.1 }), [lunch, dinner]);
-  assert.equal(r.action, 'replace'); assert.deepEqual(r.matches.map(x => x.id), ['l']);
-  // the whole double saved as one shift, then the lunch slip: already counted
+  assert.equal(r.action, 'overlap'); assert.equal(r.suggest, 'replace'); assert.deepEqual(r.matches.map(x => x.id), ['l']);
+  // the whole double saved as one shift, then the lunch slip (same time in): suggested as the same shift
   const whole = { id: 'w', date: '2026-11-29', timeIn: '10:58', timeOut: '21:05', hours: 8 + 39 / 60, declaredTips: 178.54 };
-  assert.equal(C.compareToSaved(read(lunch), [whole]).action, 'skip');
-  // lunch and dinner saved, then one slip for the whole day: it replaces both
+  assert.deepEqual([C.compareToSaved(read(lunch), [whole]).action, C.compareToSaved(read(lunch), [whole]).suggest], ['overlap', 'replace']);
+  // lunch and dinner saved, then one slip for the whole day: suggested to replace both
   const r2 = C.compareToSaved(read(whole), [lunch, dinner]);
-  assert.equal(r2.action, 'replace'); assert.deepEqual(r2.matches.map(x => x.id).sort(), ['d', 'l']);
+  assert.equal(r2.action, 'overlap'); assert.equal(r2.suggest, 'replace'); assert.deepEqual(r2.matches.map(x => x.id).sort(), ['d', 'l']);
   // no times on the saved one: matched by the same hours and tips
   assert.equal(C.compareToSaved(read(lunch), [Object.assign({}, lunch, { timeIn: '', timeOut: '' })]).action, 'skip');
 });
@@ -419,4 +419,29 @@ test('cash tips are never taxed: not in deductions, not in the tax estimate', ()
   const T = require('../js/tax.js');
   const a = T.estimateFromShifts([base], '2026-11-30'), b = T.estimateFromShifts([Object.assign({}, base, { cashTips: 500 })], '2026-11-30');
   assert.equal(b.total, a.total); assert.equal(b.rate, a.rate);
+});
+
+test('banquet checkout during the regular shift: tips count, shared time counts once', () => {
+  const shift = { id: 'r', date: '2026-12-05', timeIn: '11:00', timeOut: '21:00', hours: 10, declaredTips: 150 };
+  const banquet = { date: '2026-12-05', timeIn: '14:00', timeOut: '17:30', hours: 3.5, declaredTips: 220 };
+  const cmp = C.compareToSaved(banquet, [shift]);
+  assert.equal(cmp.action, 'overlap'); assert.equal(cmp.suggest, 'extra');
+  assert.equal(C.overlapMinutes(banquet, shift), 210);
+  // regular shift saved first: the banquet gives up its time
+  assert.deepEqual(C.splitOverlap(banquet, [shift]), { own: ['r'], shrink: [] });
+  const saved = Object.assign({ id: 'b', slipHours: 3.5, overlapIds: ['r'] }, banquet);
+  saved.hours = C.countedHours(saved, [shift]);
+  assert.equal(saved.hours, 0);
+  const day = C.summarize([shift, saved]);
+  assert.equal(day.hours, 10);                // 11:00-21:00 once, not 13.5 hours
+  assert.equal(day.tips, 370);                // both checkouts' tips
+  // banquet runs past clock out: only the extra time counts
+  const late = Object.assign({}, banquet, { timeIn: '19:00', timeOut: '22:30', slipHours: 3.5 });
+  assert.equal(C.countedHours(late, [shift]), 1.5);
+  // banquet saved first, then the regular shift: the banquet (the shorter one) gives up the time
+  const b2 = Object.assign({ id: 'b' }, banquet);
+  assert.equal(C.compareToSaved(Object.assign({}, shift, { id: undefined }), [b2]).suggest, 'extra');
+  assert.deepEqual(C.splitOverlap(Object.assign({}, shift, { id: undefined }), [b2]), { own: [], shrink: ['b'] });
+  // scanning the banquet slip again: same slip hours and tips -> already saved
+  assert.equal(C.compareToSaved(Object.assign({}, banquet), [shift, saved]).action, 'skip');
 });
