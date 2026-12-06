@@ -508,6 +508,30 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   });
   assert.deepEqual(dayOk, { tips: 116.97, hours: '7:46', count: 2 });
 
+  // ── position box: suggestion chips from positions used before, best first; a tap fills the box ──
+  await page.evaluate(() => {
+    const j = Store.jobs()[0].id;
+    for (const [date, job] of [['2026-12-01', 'TP Server'], ['2026-12-02', 'TP Server'], ['2026-12-03', 'Bartender'], ['2026-11-01', 'Host']]) Store.upsert({ jobId: j, date, job, hours: 5, wage: 16.8, declaredTips: 10, cashTips: 0 });
+  });
+  await page.click('.tabbar >> text=Home');
+  await page.click('text=+ Add a shift');
+  await page.click('text=Type it in');
+  assert.equal(await page.getAttribute('#form-slip [name=job]', 'placeholder'), 'TP Server');
+  assert.equal(await page.isVisible('#job-chips'), false);
+  await page.focus('#form-slip [name=job]');
+  assert.deepEqual(await page.$$eval('#job-chips button', b => b.map(x => x.dataset.jobChip)), ['TP Server', 'Bartender', 'Host']);
+  await page.screenshot({ path: path.join(OUT, '24-job-chips.png') });
+  await page.type('#form-slip [name=job]', 'ba');
+  assert.deepEqual(await page.$$eval('#job-chips button', b => b.map(x => x.dataset.jobChip)), ['Bartender']);
+  await page.click('#job-chips >> text=Bartender');
+  assert.equal(await page.inputValue('#form-slip [name=job]'), 'Bartender');
+  assert.equal(await page.isVisible('#job-chips'), false, 'chips go away after a tap');
+  await page.fill('#form-slip [name=job]', '');
+  await page.focus('#form-slip [name=job]');
+  await page.click('#job-chips >> text=TP Server');
+  assert.equal(await page.inputValue('#form-slip [name=job]'), 'TP Server');
+  await page.click('[data-action=cancel]');
+
   // ── offline: service worker ──
   await page.reload();
   await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 });

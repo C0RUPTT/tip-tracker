@@ -67,7 +67,7 @@
         <img id="slip-thumb" class="thumb" alt="Your slip photo" hidden>
         <div class="grid2">
           <label>Date <input type="date" name="date" required></label>
-          <label>Position <small>(“Job” on the slip)</small><input type="text" name="job" placeholder="TP Server" autocomplete="off"></label>
+          <label>Position <small>(“Job” on the slip)</small><input type="text" name="job" placeholder="TP Server" autocomplete="off" autocapitalize="words" enterkeyhint="done"></label>
           <label>Time in <input type="time" name="timeIn"></label>
           <label>Time out <input type="time" name="timeOut"></label>
           <label>Hours this shift <small>(type 819 for 8:19)</small>
@@ -224,6 +224,7 @@
     <div class="nav"><button class="btn danger" data-action="delete">Delete</button><button class="btn" data-action="edit">Edit</button><button class="btn primary" data-action="close">Close</button></div>
   </dialog>
   <div id="toast" class="toast" hidden></div>
+  <div id="job-chips" class="chip-bar" hidden role="listbox" aria-label="Positions you've used"></div>
 
   <script src="js/calc.js"></script>
   <script src="js/tax.js"></script>
