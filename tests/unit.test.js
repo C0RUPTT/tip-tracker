@@ -305,3 +305,106 @@ test('hours typed on a number pad get their colon', () => {
   assert.equal(C.formatHoursSpoken(C.parseHours('22:10')), '22 hours 10 minutes');
   assert.equal(C.formatHoursSpoken(1), '1 hour');
 });
+
+// ── double shift: lunch + dinner on one checkout sheet ──
+const DOUBLE_SHEET = `
+Employee Clock Out
+Unit # 28
+11/29/2026 09:05 PM
+SAMPLE SERVER
+Job: TP Server
+Time in: 10:58 AM
+Time out: 3:02 PM
+Hours this shift: 04:04
+Hours this week: 18:00
+Sales: $612.40
+Tipshare: $24.10
+Carry Over Tips: $0.00
+Declared Tips: $71.90
+Charge Tips: $96.00
+Employee Clock Out
+Unit # 28
+11/29/2026 09:05 PM
+Job: TP Server
+Time in: 4:30 PM
+Time out: 9:05 PM
+Hours this shift: 04:35
+Hours this week: 22:35
+Sales: $880.10
+Tipshare: $34.23
+Carry Over Tips: $0.00
+Declared Tips: $106.64
+Charge Tips: $140.87
+*** TIP TRACKING ***
+Please verify your hours. You are required to report 100% of your tips.
+`;
+
+test('double shift sheet: two shifts, each with its own hours and tips', () => {
+  const shifts = P.parseShifts(DOUBLE_SHEET);
+  assert.equal(shifts.length, 2);
+  const [a, b] = shifts.map(s => s.fields);
+  assert.equal(a.date, '2026-11-29'); assert.equal(b.date, '2026-11-29');
+  assert.equal(a.timeIn, '10:58'); assert.equal(a.timeOut, '15:02'); near(a.hoursShift, 4 + 4 / 60);
+  assert.equal(a.declaredTips, 71.9); assert.equal(a.chargeTips, 96); assert.equal(a.tipShare, 24.1);
+  assert.equal(b.timeIn, '16:30'); assert.equal(b.timeOut, '21:05'); near(b.hoursShift, 4 + 35 / 60);
+  assert.equal(b.declaredTips, 106.64); assert.equal(b.chargeTips, 140.87); assert.equal(b.tipShare, 34.23);
+});
+
+test('a one-shift slip is still one shift', () => {
+  const shifts = P.parseShifts(REAL_SLIP);
+  assert.equal(shifts.length, 1);
+  assert.deepEqual(shifts[0].fields, P.parseSlip(REAL_SLIP).fields);
+});
+
+test('double shift sheet with the date printed once and a total block: total is not a third shift', () => {
+  const text = `11/29/2026
+LUNCH
+Time in: 11:00 AM
+Time out: 3:00 PM
+Hours this shift: 04:00
+Declared Tips: $70.00
+Charge Tips: $90.00
+DINNER
+Time in: 5:00 PM
+Time out: 9:30 PM
+Hours this shift: 04:30
+Declared Tips: $110.00
+Charge Tips: $140.00
+TOTAL
+Hours this shift: 08:30
+Declared Tips: $180.00
+Charge Tips: $230.00`;
+  const shifts = P.parseShifts(text);
+  assert.equal(shifts.length, 2);
+  assert.deepEqual(shifts.map(s => s.fields.date), ['2026-11-29', '2026-11-29']);
+  assert.deepEqual(shifts.map(s => s.fields.declaredTips), [70, 110]);
+});
+
+test('an OCR scrap that repeats one label does not become a shift', () => {
+  const shifts = P.parseShifts(REAL_SLIP + '\nTipshare: $58.33\n');
+  assert.equal(shifts.length, 1);
+});
+
+test('no double counting: scanning a shift that is already saved', () => {
+  const lunch = { id: 'l', date: '2026-11-29', timeIn: '10:58', timeOut: '15:02', hours: 4 + 4 / 60, declaredTips: 71.9, chargeTips: 96, tipShare: 24.1, cashTips: 20 };
+  const dinner = { id: 'd', date: '2026-11-29', timeIn: '16:30', timeOut: '21:05', hours: 4 + 35 / 60, declaredTips: 106.64, chargeTips: 140.87, tipShare: 34.23 };
+  const read = s => Object.assign({}, s, { id: undefined, cashTips: undefined });
+  // lunch slip saved, then the lunch + dinner sheet: lunch skipped, dinner new
+  assert.equal(C.compareToSaved(read(lunch), [lunch]).action, 'skip');
+  assert.equal(C.compareToSaved(read(dinner), [lunch]).action, 'new');
+  // both saved from the big sheet, then the separate slips: both skipped
+  assert.equal(C.compareToSaved(read(dinner), [lunch, dinner]).action, 'skip');
+  // another day is never a match
+  assert.equal(C.compareToSaved(Object.assign(read(lunch), { date: '2026-11-30' }), [lunch]).action, 'new');
+  // same shift, numbers changed (slip reprinted later): replaces the saved one
+  const r = C.compareToSaved(Object.assign(read(lunch), { declaredTips: 80, chargeTips: 104.1 }), [lunch, dinner]);
+  assert.equal(r.action, 'replace'); assert.deepEqual(r.matches.map(x => x.id), ['l']);
+  // the whole double saved as one shift, then the lunch slip: already counted
+  const whole = { id: 'w', date: '2026-11-29', timeIn: '10:58', timeOut: '21:05', hours: 8 + 39 / 60, declaredTips: 178.54 };
+  assert.equal(C.compareToSaved(read(lunch), [whole]).action, 'skip');
+  // lunch and dinner saved, then one slip for the whole day: it replaces both
+  const r2 = C.compareToSaved(read(whole), [lunch, dinner]);
+  assert.equal(r2.action, 'replace'); assert.deepEqual(r2.matches.map(x => x.id).sort(), ['d', 'l']);
+  // no times on the saved one: matched by the same hours and tips
+  assert.equal(C.compareToSaved(read(lunch), [Object.assign({}, lunch, { timeIn: '', timeOut: '' })]).action, 'skip');
+});

@@ -37,10 +37,29 @@ Charge Tips:        $224.87<br><br>
 <div style="font-size:16px">Please verify your hours. You are required to report 100% of your tips.</div>
 </div></body></html>`;
 
-async function makeSlip(browser) {
+// A double shift: one checkout sheet with a block for lunch and one for dinner.
+const block = (tin, tout, hrs, wk, sales, share, decl, charge) => `
+<div style="text-align:center;font-weight:bold">Employee Clock Out</div>
+<div style="text-align:center">Unit # 28</div>
+<div style="text-align:center">11/29/2026  09:05 PM</div><br>
+Job: TP Server<br>
+Time in: ${tin}<br>
+Time out: ${tout}<br>
+Hours this shift: ${hrs}<br>
+Hours this week: ${wk}<br><br>
+Sales:            ${sales}<br>
+Tipshare:            ${share}<br>
+Carry Over Tips:      $0.00<br>
+Declared Tips:      ${decl}<br>
+Charge Tips:        ${charge}<br><br>`;
+const DOUBLE_HTML = SLIP_HTML.replace('justify-content:center;', 'justify-content:center;align-items:flex-start;').replace(/(<div id="slip"[^>]*>)[\s\S]*?(<div style="text-align:center">\*\*\* TIP)/,
+  (m, open, end) => open + block('10:58 AM', '3:02 PM', '04:04', '18:00', '$612.40', '$24.10', '$71.90', '$96.00') +
+    block('4:30 PM', '9:05 PM', '04:35', '22:35', '$880.10', '$34.23', '$106.64', '$140.87') + end);
+
+async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   const p = await browser.newPage({ viewport: { width: 470, height: 860 }, deviceScaleFactor: 2 });
-  await p.setContent(SLIP_HTML);
-  const file = path.join(__dirname, 'sample-slip.png');
+  await p.setContent(html);
+  const file = path.join(__dirname, name);
   await p.screenshot({ path: file, fullPage: true });
   await p.close();
   return file;
@@ -216,7 +235,7 @@ async function makeSlip(browser) {
   assert.equal(await page.evaluate(() => Store.settings().paystubs.length), 1, 'paystubs survive backup/restore');
   await page.screenshot({ path: path.join(OUT, '9-backup.png'), fullPage: true });
 
-  // ── several photos at once; the second is the same shift -> duplicate warning ──
+  // ── several photos at once; the second is the same shift -> skipped, not added twice ──
   await page.evaluate(() => Store.eraseAll());
   await page.click('.tabbar >> text=Home');
   assert.equal(await page.inputValue('#home-jobs input[data-field=wage]'), '', 'fresh start: no wage yet');
@@ -234,16 +253,9 @@ async function makeSlip(browser) {
   assert.equal(await page.inputValue('#form-wage [name=wage]'), '2.13');
   await page.click('#form-wage button[type=submit]');
   await page.click('text=Save shift');
-  await page.waitForFunction(() => document.querySelector('#batch-info').textContent === 'Slip 2 of 2' && !document.querySelector('[data-step="slip"]').hidden, null, { timeout: 120000 });
-  assert.equal(await v('chargeTips'), '224.87');
-  answer = false; dialogs.length = 0;
-  await page.click('#form-slip button[type=submit]');
-  assert.match(dialogs[0] || '', /already saved a shift on Sun 11\/29/);
-  answer = true;
-  assert.equal(await page.isVisible('[data-step="slip"]'), true, 'stays on the slip after saying "not a different shift"');
-  assert.equal(await page.textContent('#cancel-btn'), 'Skip this slip and finish');
-  await page.click('#cancel-btn');
-  assert.match(await page.textContent('#toast'), /saved 1 of 2/);
+  // photo 2 is the same shift: it's skipped by itself, never saved twice
+  await page.waitForFunction(() => document.querySelector('#view-home') && !document.querySelector('#view-home').hidden, null, { timeout: 120000 });
+  assert.match(await page.textContent('#toast'), /saved 1 shift from 2 slips\. Already saved, not added again: Sun 11\/29 11:29 AM–7:48 PM/);
   assert.equal(await page.evaluate(() => Store.all().length), 1);
 
   // ── a second job (babysitting): own wage, no slip, no taxes taken out; stats filter by job ──
@@ -349,6 +361,51 @@ async function makeSlip(browser) {
   await page.selectOption('#week-start', '0');
   assert.equal(await page.evaluate(() => Store.settings().weekStartDay), 0);
   await page.selectOption('#week-start', '1');
+
+  // ── a double: lunch + dinner on one checkout sheet -> two shifts; scanning it again adds nothing ──
+  await page.evaluate(() => { Store.eraseAll(); Store.upsertJob({ id: Store.jobs()[0].id, wage: 16.8 }); });
+  const dbl = await makeSlip(browser, DOUBLE_HTML, 'sample-double.png');
+  await page.click('.tabbar >> text=Home');
+  await page.click('text=+ Add a shift');
+  await page.setInputFiles('#photo-library', dbl);
+  await page.waitForSelector('[data-step="slip"]:not([hidden])', { timeout: 120000 });
+  assert.equal(await page.textContent('#batch-info'), 'Shift 1 of 2 on this sheet (10:58 AM – 3:02 PM)');
+  assert.deepEqual([await v('timeIn'), await v('timeOut'), await v('hours'), await v('declaredTips'), await v('chargeTips')], ['10:58', '15:02', '4:04', '71.90', '96.00']);
+  await page.screenshot({ path: path.join(OUT, '18-double-shift.png') });
+  await page.click('#form-slip button[type=submit]');
+  await page.fill('#form-cash [name=cashTips]', '20');
+  await page.click('#form-cash button[type=submit]');
+  await page.click('#form-wage button[type=submit]');
+  await page.click('text=Save shift');
+  await page.waitForFunction(() => /Shift 2 of 2/.test(document.querySelector('#batch-info').textContent) && !document.querySelector('[data-step="slip"]').hidden);
+  assert.equal(await page.textContent('#cancel-btn'), 'Skip this shift and finish');
+  assert.deepEqual([await v('timeIn'), await v('timeOut'), await v('hours'), await v('declaredTips'), await v('chargeTips')], ['16:30', '21:05', '4:35', '106.64', '140.87']);
+  await page.click('#form-slip button[type=submit]');
+  await page.click('text=No extra cash ($0)');
+  await page.click('#form-wage button[type=submit]');
+  await page.click('text=Save shift');
+  assert.match(await page.textContent('#toast'), /Done: saved 2 shifts\./);
+  let day = await page.evaluate(() => Store.all().map(s => [s.date, s.timeIn, s.declaredTips, s.cashTips]));
+  assert.deepEqual(day, [['2026-11-29', '16:30', 106.64, 0], ['2026-11-29', '10:58', 71.9, 20]]);
+  // the same sheet again: both shifts are already saved
+  await page.click('text=+ Add a shift');
+  await page.setInputFiles('#photo-library', dbl);
+  await page.waitForFunction(() => !document.querySelector('#view-home').hidden, null, { timeout: 120000 });
+  assert.match(await page.textContent('#toast'), /Already saved, not added again: Sun 11\/29 10:58 AM–3:02 PM, Sun 11\/29 4:30 PM–9:05 PM/);
+  assert.equal(await page.evaluate(() => Store.all().length), 2);
+  // only the lunch was saved (from its own slip), then the big sheet: lunch skipped, dinner added
+  await page.evaluate(() => Store.remove(Store.all().find(s => s.timeIn === '16:30').id));
+  await page.click('text=+ Add a shift');
+  await page.setInputFiles('#photo-library', dbl);
+  await page.waitForSelector('[data-step="slip"]:not([hidden])', { timeout: 120000 });
+  assert.equal(await page.textContent('#batch-info'), 'Shift 2 of 2 on this sheet (4:30 PM – 9:05 PM)');
+  await page.click('#form-slip button[type=submit]');
+  await page.click('text=No extra cash ($0)');
+  await page.click('#form-wage button[type=submit]');
+  await page.click('text=Save shift');
+  assert.match(await page.textContent('#toast'), /saved 1 shift\. Already saved, not added again: Sun 11\/29 10:58 AM–3:02 PM/);
+  day = await page.evaluate(() => Store.all().map(s => [s.timeIn, s.cashTips]));
+  assert.deepEqual(day, [['16:30', 0], ['10:58', 20]]);
 
   // ── offline: service worker ──
   await page.reload();

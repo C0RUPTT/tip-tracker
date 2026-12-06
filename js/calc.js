@@ -281,7 +281,51 @@
     });
   }
 
+  // ── is this shift already saved? (no double counting) ───────────────
+  /** "11:29" -> minutes after midnight; a time out before the time in is the next day. */
+  function span(s) {
+    if (!s.timeIn || !s.timeOut) return null;
+    const m = t => { const [h, mm] = String(t).split(':').map(Number); return h * 60 + mm; };
+    const a = m(s.timeIn); let b = m(s.timeOut);
+    if (!(a >= 0) || !(b >= 0)) return null;
+    if (b <= a) b += 1440;
+    return [a, b];
+  }
+  const sameMoney = (a, b) => { const x = num(a), y = num(b); return x === null || y === null || Math.abs(x - y) < 0.005; };
+  const sameHours = (a, b) => { const x = num(a), y = num(b); return x !== null && y !== null && Math.abs(x - y) < 1.5 / 60; };
+  /** Same numbers as the slip printed them (things you add yourself, like cash, are not compared). */
+  function sameSlip(a, b) {
+    return sameHours(a.hours, b.hours) && (!a.timeOut || !b.timeOut || a.timeOut === b.timeOut) &&
+      ['declaredTips', 'chargeTips', 'tipShare'].every(k => sameMoney(a[k], b[k]));
+  }
+
+  /**
+   * Checks a shift read from a slip against the saved ones, so a shift is never counted twice
+   * (e.g. the lunch slip was saved, then the lunch + dinner checkout sheet is scanned).
+   * Returns { action, matches }:
+   *   'new'      nothing saved overlaps it
+   *   'skip'     already saved: the same shift (same numbers), or inside a longer saved shift
+   *   'replace'  overlaps saved shift(s) with different numbers: saving it replaces them (matches)
+   */
+  function compareToSaved(shift, saved) {
+    const others = (saved || []).filter(x => x.date === shift.date && x.id !== shift.id);
+    const sp = span(shift);
+    const matches = others.filter(x => {
+      const xp = span(x);
+      if (sp && xp) return Math.min(sp[1], xp[1]) - Math.max(sp[0], xp[0]) > 0; // times overlap
+      if (shift.timeIn && x.timeIn) return shift.timeIn === x.timeIn;
+      return sameSlip(shift, x) && num(shift.declaredTips) !== null && num(x.declaredTips) !== null;
+    });
+    if (!matches.length) return { action: 'new', matches };
+    const same = matches.find(x => sameSlip(shift, x));
+    if (same) return { action: 'skip', matches: [same], why: 'same' };
+    const xp = matches.length === 1 && span(matches[0]);
+    if (sp && xp && xp[0] <= sp[0] && xp[1] >= sp[1] && xp[1] - xp[0] > sp[1] - sp[0]) return { action: 'skip', matches, why: 'inside' };
+    return { action: 'replace', matches };
+  }
+
   const api = {
+    compareToSaved,
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,
