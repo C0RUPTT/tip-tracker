@@ -421,7 +421,7 @@
         <tr class="total"><td>= Total pay</td><td>${C.money(p.total)}</td></tr>
         <tr><td>÷ ${C.formatHoursLong(p.hours)} = Effective pay per hour</td><td>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly)}</td></tr>
         ${a && !a.payroll ? `<tr><td>− Taxes <small>(${esc(job.name)} isn't paid through payroll, so nothing is taken out)</small></td><td>$0.00</td></tr>` : ''}
-        ${a && a.payroll ? `<tr><td>− Taxes &amp; deductions <small>(${C.percent(a.rate)} of wages + Declared Tips${p.tipIn ? ' + tip in' : ''}, ${C.money(a.taxed)}; ${info.source === 'paystubs' ? 'from your paystubs' : 'tax estimate'})</small></td><td>−${C.money(a.deductions)}</td></tr>` : ''}
+        ${a && a.payroll ? `<tr><td>− Taxes &amp; deductions <small>(${C.percent(a.rate)} of wages + Declared Tips${p.tipIn ? ' + tip in' : ''}, ${C.money(a.taxed)}${p.cash ? `; your ${C.money(p.cash)} cash isn't taxed` : ''}; ${info.source === 'paystubs' ? 'from your paystubs' : 'tax estimate'})</small></td><td>−${C.money(a.deductions)}</td></tr>` : ''}
         ${a ? `
         <tr class="kept"><td>= You keep (estimate)</td><td>${C.money(a.kept)}</td></tr>
         <tr><td>Kept per hour</td><td>${a.keptHourly === null ? '—' : C.money(a.keptHourly)}</td></tr>` : ''}

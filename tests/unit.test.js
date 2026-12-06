@@ -408,3 +408,15 @@ test('no double counting: scanning a shift that is already saved', () => {
   // no times on the saved one: matched by the same hours and tips
   assert.equal(C.compareToSaved(read(lunch), [Object.assign({}, lunch, { timeIn: '', timeOut: '' })]).action, 'skip');
 });
+
+test('cash tips are never taxed: not in deductions, not in the tax estimate', () => {
+  const base = { date: '2026-11-29', hours: 8, wage: 16.8, declaredTips: 166.54, chargeTips: 224.87, tipShare: 58.33 };
+  const noCash = C.afterDeductions(base, 0.2, true);
+  const withCash = C.afterDeductions(Object.assign({}, base, { cashTips: 100 }), 0.2, true);
+  assert.equal(withCash.taxed, noCash.taxed);            // cash is not part of what's taxed
+  assert.equal(withCash.deductions, noCash.deductions);  // so taxes don't change
+  assert.equal(withCash.kept, C.round2(noCash.kept + 100)); // all $100 of cash is kept
+  const T = require('../js/tax.js');
+  const a = T.estimateFromShifts([base], '2026-11-30'), b = T.estimateFromShifts([Object.assign({}, base, { cashTips: 500 })], '2026-11-30');
+  assert.equal(b.total, a.total); assert.equal(b.rate, a.rate);
+});
