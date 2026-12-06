@@ -533,3 +533,27 @@ test('banquet: tips split between the servers, no hours, never mistaken for the 
   assert.equal(day.declared, C.round2(29.85 + 59.69));
   assert.equal(C.afterDeductions(banquet, 0.1, true).taxed, 59.69); // only your half goes to payroll
 });
+
+test('a banquet saved on the wrong day goes back to the day of the shift it was part of', () => {
+  const lunch = { id: 'l', date: '2026-12-05', timeIn: '12:45', timeOut: '16:06', hours: 3.35, declaredTips: 27.43 };
+  const dinner = { id: 'd', date: '2026-12-05', timeIn: '16:28', timeOut: '20:53', hours: 4 + 25 / 60, declaredTips: 29.85 };
+  const banquet = { id: 'b', date: '2026-12-06', banquet: true, shareCount: 2, timeIn: '18:34', timeOut: '20:48', hours: 0, declaredTips: 119.37 };
+  assert.equal(C.banquetHome(banquet, [lunch, dinner, banquet]), '2026-12-05');
+  assert.equal(C.banquetHome(Object.assign({}, banquet, { date: '2026-12-05' }), [lunch, dinner]), null);      // already right
+  assert.equal(C.banquetHome(banquet, [lunch, banquet]), null);                                                  // no shift covers it
+  assert.equal(C.banquetHome(Object.assign({}, banquet, { dateConfirmed: true }), [dinner]), null);               // moved by hand: left alone
+  assert.equal(C.banquetHome(banquet, [dinner, Object.assign({}, dinner, { id: 'x', date: '2026-12-07' })]), null); // two candidates: can't tell
+  assert.equal(C.banquetHome(Object.assign({}, banquet, { date: '2026-12-20' }), [dinner]), null);              // more than a week away
+});
+
+test('day totals: a banquet adds its tips to the day and is part of a shift, not one more shift', () => {
+  const lunch = { date: '2026-12-05', hours: 3.35, wage: 16.8, declaredTips: 27.43, cashTips: 0 };
+  const dinner = { date: '2026-12-05', hours: 4 + 25 / 60, wage: 16.8, declaredTips: 29.85, cashTips: 10 };
+  const banquet = { date: '2026-12-05', banquet: true, shareCount: 2, timeIn: '18:34', timeOut: '20:48', hours: 0, declaredTips: 119.37 };
+  const without = C.summarize([lunch, dinner]), withB = C.summarize([lunch, dinner, banquet]);
+  assert.equal(withB.tips, C.round2(without.tips + 59.69));
+  assert.equal(withB.hours, without.hours);
+  assert.equal(withB.count, 2);
+  assert.ok(withB.effectiveHourly > without.effectiveHourly);
+  assert.equal(C.summarize([banquet]).count, 1); // a banquet with no shift logged that day still counts as one
+});

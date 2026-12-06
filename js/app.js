@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.7.0';
+  const APP_VERSION = '1.7.1';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -297,6 +297,22 @@
     }
   }
 
+  /**
+   * Put banquet slips back on the day of the shift they were part of (a misread date, or typed in
+   * a day later). Runs at start and after every save, so the order slips are scanned in doesn't matter.
+   */
+  function repairBanquetDates(quiet) {
+    const all = Store.all(), moved = [];
+    for (const b of all.filter(s => s.banquet)) {
+      const home = C.banquetHome(b, all);
+      if (!home) continue;
+      Store.upsert(Object.assign({}, b, { date: home }));
+      moved.push(`your banquet slip (${prettyTime(b.timeIn)}–${prettyTime(b.timeOut)}) from ${prettyDate(b.date)} to ${prettyDate(home)}`);
+    }
+    if (moved.length && !quiet) toast(`Moved ${moved.join(', ')}: the day of the shift it was part of.`);
+    return moved;
+  }
+
   /** The "what is this slip?" choice when its times overlap a saved shift. */
   function renderOverlap() {
     const o = wiz.overlap, old = o.ids.map(id => Store.get(id)).filter(Boolean);
@@ -427,6 +443,7 @@
     if (banquet) {
       // tips only: the time is already on your own clock-out, and its week total is the banquet account's
       Object.assign(slip, { banquet: true, shareCount, slipHours: hours, hours: 0, hoursWeek: null, breakMinutes: 0, otHours: 0, otManual: false });
+      if (wiz.editing && slip.date !== (Store.get(slip.id) || {}).date) slip.dateConfirmed = true; // you moved it yourself: leave it there
       delete slip.overlapIds;
     } else { delete slip.banquet; delete slip.shareCount; }
     if (wiz.editing) {
@@ -553,6 +570,7 @@
       Store.upsert(Object.assign({}, m, { slipHours: C.slipHoursOf(m), overlapIds: Array.from(new Set((m.overlapIds || []).concat(s.id))) }));
     }
     recalcOverlaps(s.date);
+    const moved = repairBanquetDates(true);
     for (const r of replaced) if (r.jobId !== s.jobId) recalcOvertime(r.jobId);
     if (wiz.prevJobId && wiz.prevJobId !== s.jobId) recalcOvertime(wiz.prevJobId);
     recalcOvertime(s.jobId);
@@ -562,9 +580,10 @@
     }
     calMonth = s.date.slice(0, 7); calDay = s.date;
     wiz.editing = false;
-    if (inBatch()) { batch.saved++; return nextInBatch('Saved: ' + C.money(C.shiftPay(s).total)); }
+    const movedText = moved.length ? ` Also moved ${moved.join(', ')}.` : '';
+    if (inBatch()) { batch.saved++; batch.moved.push(...moved); return nextInBatch('Saved: ' + C.money(C.shiftPay(Store.get(s.id)).total) + movedText); }
     endBatch();
-    toast(editing ? 'Shift updated' : (replaced.length ? 'Shift saved in place of the one already there: ' : ov && ov.choice === 'extra' ? 'Extra tips saved, time not counted twice: ' : 'Shift saved: ') + C.money(C.shiftPay(Store.get(s.id)).total));
+    toast(editing ? 'Shift updated' : (replaced.length ? 'Shift saved in place of the one already there: ' : ov && ov.choice === 'extra' ? 'Extra tips saved, time not counted twice: ' : 'Shift saved: ') + C.money(C.shiftPay(Store.get(s.id)).total) + movedText);
     show('home');
   }
 
@@ -578,9 +597,9 @@
   // Photos are read one after another in the background; you review them in order.
   // One photo can hold several shifts (a double: lunch + dinner on one checkout sheet);
   // each is reviewed on its own. A shift that's already saved is skipped, never added twice.
-  const batch = { files: [], reads: [], index: 0, part: 0, shifts: [], saved: 0, skipped: [] };
+  const batch = { files: [], reads: [], index: 0, part: 0, shifts: [], saved: 0, skipped: [], moved: [] };
 
-  function endBatch() { Object.assign(batch, { files: [], reads: [], index: 0, part: 0, shifts: [], saved: 0, skipped: [] }); }
+  function endBatch() { Object.assign(batch, { files: [], reads: [], index: 0, part: 0, shifts: [], saved: 0, skipped: [], moved: [] }); }
   const inBatch = () => batch.files.length > 1 || batch.shifts.length > 1;
   const isLastInBatch = () => batch.index >= batch.files.length - 1 && batch.part >= batch.shifts.length - 1;
   const shiftLabel = s => prettyDate(s.date) + (s.timeIn ? ' ' + prettyTime(s.timeIn) + (s.timeOut ? '–' + prettyTime(s.timeOut) : '') : '');
@@ -703,9 +722,9 @@
       if (msg) toast(msg);
       return openBatchItem(batch.index + 1);
     }
-    const n = batch.files.length, saved = batch.saved, skipped = batch.skipped, many = inBatch();
+    const n = batch.files.length, saved = batch.saved, skipped = batch.skipped, many = inBatch(), movedB = batch.moved;
     endBatch();
-    const dupText = skipped.length ? ` Already saved, not added again: ${skipped.join(', ')}.` : '';
+    const dupText = (skipped.length ? ` Already saved, not added again: ${skipped.join(', ')}.` : '') + (movedB.length ? ` Moved ${movedB.join(', ')}.` : '');
     if (many) toast(`Done: saved ${saved} ${saved === 1 ? 'shift' : 'shifts'}${n > 1 ? ` from ${n} slips` : ''}.${dupText}`);
     else toast(saved ? msg || 'Saved' : dupText.trim() || 'Skipped');
     show('home');
@@ -1038,6 +1057,9 @@
   }
   // One time: work out overtime for shifts saved before overtime was split by the week.
   if (!Store.settings().overtimeV2) { for (const j of Store.jobs()) recalcOvertime(j.id); Store.setSetting('overtimeV2', true); }
+  // Banquet slips saved on the wrong day by version 1.7 (or typed in a day later): put them back.
+  const fixedAtStart = repairBanquetDates(true);
   show('home');
+  if (fixedAtStart.length) toast(`Moved ${fixedAtStart.join(', ')}: the day of the shift it was part of.`);
   self.TipApp = { show, startAdd };
 })();

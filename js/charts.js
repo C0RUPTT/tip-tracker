@@ -49,6 +49,8 @@
     return g;
   }
 
+  /** Shifts worked: a banquet slip counts as part of the shift it happened in. */
+  const shiftCount = g => C.summarize(g).count;
   function shiftsLabel(n) { return n ? n + (n === 1 ? ' shift' : ' shifts') : 'none'; }
 
   function compareTakeaway(groups, values, fmt, phrase, unitPhrase) {
@@ -58,14 +60,14 @@
     let best = idx[0], worst = idx[0];
     for (const i of idx) { if (values[i] > values[best]) best = i; if (values[i] < values[worst]) worst = i; }
     if (values[best] === values[worst]) return `Every day you worked averaged the same: ${fmt(values[best])}${unitPhrase}.`;
-    const few = groups[best].length < 3 ? ` (only ${shiftsLabel(groups[best].length)} so far, so this may change)` : '';
+    const few = shiftCount(groups[best]) < 3 ? ` (only ${shiftsLabel(shiftCount(groups[best]))} so far, so this may change)` : '';
     return `${DAYS[best]}s ${phrase}: ${fmt(values[best])}${unitPhrase} on average, ${fmt(values[best] - values[worst])} more than ${DAYS[worst]}s${few}.`;
   }
 
   function hourlyByWeekday(shifts) {
     const groups = byWeekday(shifts);
     const values = groups.map(g => { const s = C.summarize(g); return g.length && s.hours ? s.effectiveHourly : null; });
-    const bars = groups.map((g, i) => ({ label: SHORT[i], sub: g.length ? shiftsLabel(g.length) : '', value: values[i], text: values[i] === null ? '' : C.money(values[i], { whole: true }) }));
+    const bars = groups.map((g, i) => ({ label: SHORT[i], sub: g.length ? shiftsLabel(shiftCount(g)) : '', value: values[i], text: values[i] === null ? '' : C.money(values[i], { whole: true }) }));
     return card('Pay per hour, by day of the week',
       'Average of wage + all tips, per hour worked',
       barSVG(bars),
@@ -74,8 +76,8 @@
 
   function tipsByWeekday(shifts) {
     const groups = byWeekday(shifts);
-    const values = groups.map(g => (g.length ? C.round2(C.summarize(g).tips / g.length) : null));
-    const bars = groups.map((g, i) => ({ label: SHORT[i], sub: g.length ? shiftsLabel(g.length) : '', value: values[i], text: values[i] === null ? '' : C.money(values[i], { whole: true }) }));
+    const values = groups.map(g => (g.length ? C.round2(C.summarize(g).tips / shiftCount(g)) : null));
+    const bars = groups.map((g, i) => ({ label: SHORT[i], sub: g.length ? shiftsLabel(shiftCount(g)) : '', value: values[i], text: values[i] === null ? '' : C.money(values[i], { whole: true }) }));
     return card('Take-home tips per shift, by day of the week',
       'Average Declared Tips + cash for one shift',
       barSVG(bars),
