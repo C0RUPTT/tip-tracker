@@ -7,7 +7,9 @@ A restaurant tip and pay tracker for iPhone, added to the home screen from Safar
 - **Slip parsing:** done in `js/parser.js`. To support a different layout or fix a label OCR keeps misreading, add a regex to `SLIP_FIELDS`.
 - **Jobs:** each job has its own wage and a "paid through payroll" switch (off = no taxes taken out, e.g. babysitting). Shifts can have an unpaid break, overtime (1.5x / 2x) and "tip in".
 - **Stats tab:** totals for a week, month, year or custom range, filterable by job, plus simple charts for that period.
-- **Several slips at once:** pick several photos; they're read in order in the background and reviewed one by one, with a warning for a shift that's already saved.
+- **Several slips at once:** pick several photos; they're read in order in the background and reviewed one by one.
+- **Doubles (lunch + dinner):** a checkout sheet with a block for each shift becomes one shift per block (`parseShifts` in `js/parser.js`); a "total" block that just adds them up is ignored.
+- **Never counted twice:** before a scanned shift is shown, it's checked against saved shifts on the same day (`compareToSaved` in `js/calc.js`). The same shift (same times and slip numbers), or one inside a longer saved shift, is skipped on its own. One that overlaps a saved shift but has different numbers (e.g. a separate slip vs. the big sheet) replaces it when saved, keeping the cash tips typed for it.
 - **What you keep after taxes:** by default it's estimated from the tax rules in `js/tax.js` (Oregon, single). That covers federal brackets with the "no tax on tips" deduction, Social Security and Medicare, Oregon income tax, Paid Leave Oregon and the transit tax, applied to yearly income projected from the shifts logged. Optionally, add paystubs (gross pay and total deductions) to use what the checks really take out; Settings lets you pick either source. **Update `TAX_TABLES` in `js/tax.js` every year.**
 - **Pay math:** in `js/calc.js`. Declared = Charge − Tipshare. Take-home = Declared + cash. Total = wages + take-home. Effective $/hr = total ÷ hours. Carry Over Tips is stored and flagged but never added.
 

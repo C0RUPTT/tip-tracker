@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.4.0';
+  const APP_VERSION = '1.5.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -38,7 +38,7 @@
   const rate = () => deductionInfo().rate;
   function toast(msg) {
     const t = $('#toast'); t.textContent = msg; t.hidden = false;
-    clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2600);
+    clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), Math.max(2600, msg.length * 55));
   }
 
   // ── navigation ──────────────────────────────────────────────────────────
@@ -133,7 +133,7 @@
   // ── add / edit wizard ──────────────────────────────────────────────────
   const STEPS = ['source', 'slip', 'cash', 'wage', 'review'];
   const STEP_NAMES = { source: 'Slip', slip: 'Check', cash: 'Cash', wage: 'Wage', review: 'Save' };
-  const wiz = { step: 'source', draft: {}, editing: false, declaredTouched: false, hoursTouched: false, ocr: null };
+  const wiz = { step: 'source', draft: {}, editing: false, declaredTouched: false, hoursTouched: false, ocr: null, replaceIds: [] };
   const fSlip = $('#form-slip'), fCash = $('#form-cash'), fWage = $('#form-wage');
   const MONEY_FIELDS = ['sales', 'chargeTips', 'tipShare', 'declaredTips', 'carryOver', 'tipIn'];
 
@@ -150,6 +150,8 @@
     wiz.declaredTouched = !!existing;
     wiz.hoursTouched = !!existing;
     wiz.ocr = null;
+    wiz.replaceIds = [];
+    $('#dup-note').hidden = true;
     $('#slip-thumb').hidden = true; $('#raw-wrap').hidden = true;
     $$('#form-slip .needs, #form-slip .computed').forEach(el => el.classList.remove('needs', 'computed'));
     $$('#form-slip .tag').forEach(el => el.remove());
@@ -188,10 +190,15 @@
       $('#wage-error').textContent = '';
     }
     if (step === 'review') renderReview();
-    const inBatch = batch.files.length > 1;
-    $('#batch-info').hidden = !inBatch;
-    if (inBatch) $('#batch-info').textContent = `Slip ${batch.index + 1} of ${batch.files.length}`;
-    $('#cancel-btn').textContent = inBatch ? (batch.index < batch.files.length - 1 ? 'Skip this slip' : 'Skip this slip and finish') : 'Cancel';
+    const many = inBatch(), shifts = batch.shifts.length;
+    $('#batch-info').hidden = !many;
+    if (many) {
+      const t = wiz.draft.timeIn && wiz.draft.timeOut ? ` (${prettyTime(wiz.draft.timeIn)} – ${prettyTime(wiz.draft.timeOut)})` : '';
+      $('#batch-info').textContent = [batch.files.length > 1 ? `Slip ${batch.index + 1} of ${batch.files.length}` : '',
+        shifts > 1 ? `${batch.files.length > 1 ? 'shift' : 'Shift'} ${batch.part + 1} of ${shifts} on this sheet${t}` : ''].filter(Boolean).join(' · ');
+    }
+    const what = shifts > 1 ? 'shift' : 'slip';
+    $('#cancel-btn').textContent = many ? (isLastInBatch() ? `Skip this ${what} and finish` : `Skip this ${what}`) : 'Cancel';
     window.scrollTo(0, 0);
   }
 
@@ -359,7 +366,7 @@
     if (money.declaredTips === null && money.chargeTips !== null) money.declaredTips = C.declaredFrom(money.chargeTips, money.tipShare);
     if (money.declaredTips === null && wiz.ocr) return (err.textContent = 'Declared Tips wasn\'t found on the photo. Please type it (or Charge Tips and Tipshare). Use 0 if there were none.');
     if (money.declaredTips === null) money.declaredTips = 0; // e.g. babysitting: no slip tips
-    const dup = Store.all().find(x => x.id !== wiz.draft.id && x.date === fSlip.date.value && x.jobId === wiz.draft.jobId &&
+    const dup = Store.all().find(x => x.id !== wiz.draft.id && !wiz.replaceIds.includes(x.id) && x.date === fSlip.date.value && x.jobId === wiz.draft.jobId &&
       (!fSlip.timeIn.value || !x.timeIn || x.timeIn === fSlip.timeIn.value));
     if (dup && !confirm(`You already saved a shift on ${prettyDate(dup.date)}${dup.timeIn ? ' starting ' + prettyTime(dup.timeIn) : ''} (${C.money(C.shiftPay(dup).total)}). Is this a different shift?`)) return;
     Object.assign(wiz.draft, money, {
@@ -414,7 +421,7 @@
         <tr class="total"><td>= Total pay</td><td>${C.money(p.total)}</td></tr>
         <tr><td>÷ ${C.formatHoursLong(p.hours)} = Effective pay per hour</td><td>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly)}</td></tr>
         ${a && !a.payroll ? `<tr><td>− Taxes <small>(${esc(job.name)} isn't paid through payroll, so nothing is taken out)</small></td><td>$0.00</td></tr>` : ''}
-        ${a && a.payroll ? `<tr><td>− Taxes &amp; deductions <small>(${C.percent(a.rate)} of wages + Declared Tips${p.tipIn ? ' + tip in' : ''}, ${C.money(a.taxed)}; ${info.source === 'paystubs' ? 'from your paystubs' : 'tax estimate'})</small></td><td>−${C.money(a.deductions)}</td></tr>` : ''}
+        ${a && a.payroll ? `<tr><td>− Taxes &amp; deductions <small>(${C.percent(a.rate)} of wages + Declared Tips${p.tipIn ? ' + tip in' : ''}, ${C.money(a.taxed)}${p.cash ? `; your ${C.money(p.cash)} cash isn't taxed` : ''}; ${info.source === 'paystubs' ? 'from your paystubs' : 'tax estimate'})</small></td><td>−${C.money(a.deductions)}</td></tr>` : ''}
         ${a ? `
         <tr class="kept"><td>= You keep (estimate)</td><td>${C.money(a.kept)}</td></tr>
         <tr><td>Kept per hour</td><td>${a.keptHourly === null ? '—' : C.money(a.keptHourly)}</td></tr>` : ''}
@@ -434,7 +441,11 @@
 
   function save() {
     const editing = wiz.editing;
+    // this slip covers shifts saved before (e.g. a lunch slip, now on the lunch + dinner sheet): replace them
+    const replaced = wiz.replaceIds.map(id => Store.get(id)).filter(Boolean);
+    for (const r of replaced) Store.remove(r.id);
     const s = Store.upsert(wiz.draft);
+    for (const r of replaced) if (r.jobId !== s.jobId) recalcOvertime(r.jobId);
     if (wiz.prevJobId && wiz.prevJobId !== s.jobId) recalcOvertime(wiz.prevJobId);
     recalcOvertime(s.jobId);
     if (!editing) { // editing an old shift never changes the job's wage
@@ -443,9 +454,9 @@
     }
     calMonth = s.date.slice(0, 7); calDay = s.date;
     wiz.editing = false;
-    if (batch.files.length > 1) { batch.saved++; return nextInBatch('Saved: ' + C.money(C.shiftPay(s).total)); }
+    if (inBatch()) { batch.saved++; return nextInBatch('Saved: ' + C.money(C.shiftPay(s).total)); }
     endBatch();
-    toast(editing ? 'Shift updated' : 'Shift saved: ' + C.money(C.shiftPay(s).total));
+    toast(editing ? 'Shift updated' : (replaced.length ? 'Shift saved in place of the one already there: ' : 'Shift saved: ') + C.money(C.shiftPay(s).total));
     show('home');
   }
 
@@ -457,9 +468,14 @@
 
   // ── photo reading: one or several photos ───────────────────────────────
   // Photos are read one after another in the background; you review them in order.
-  const batch = { files: [], reads: [], index: 0, saved: 0 };
+  // One photo can hold several shifts (a double: lunch + dinner on one checkout sheet);
+  // each is reviewed on its own. A shift that's already saved is skipped, never added twice.
+  const batch = { files: [], reads: [], index: 0, part: 0, shifts: [], saved: 0, skipped: [] };
 
-  function endBatch() { batch.files = []; batch.reads = []; batch.index = 0; batch.saved = 0; }
+  function endBatch() { Object.assign(batch, { files: [], reads: [], index: 0, part: 0, shifts: [], saved: 0, skipped: [] }); }
+  const inBatch = () => batch.files.length > 1 || batch.shifts.length > 1;
+  const isLastInBatch = () => batch.index >= batch.files.length - 1 && batch.part >= batch.shifts.length - 1;
+  const shiftLabel = s => prettyDate(s.date) + (s.timeIn ? ' ' + prettyTime(s.timeIn) + (s.timeOut ? '–' + prettyTime(s.timeOut) : '') : '');
 
   function onProgress(i, m) {
     if (i !== batch.index || $('#ocr-status').hidden) return;
@@ -486,8 +502,9 @@
     openBatchItem(0);
   }
 
-  async function openBatchItem(i) {
-    batch.index = i;
+  async function openBatchItem(i, part = 0) {
+    batch.index = i; batch.part = part;
+    if (!part) batch.shifts = [];
     const file = batch.files[i];
     resetDraft(null);
     if (current !== 'add') show('add');
@@ -498,7 +515,17 @@
     try {
       const res = await batch.reads[i];
       if (batch.index !== i || batch.files[i] !== file) return; // user moved on
-      applyRead(res, file);
+      batch.shifts = res.shifts && res.shifts.length ? res.shifts : [res.parsed];
+      // skip shifts that are already saved (same shift, or inside a longer saved one)
+      for (; batch.part < batch.shifts.length; batch.part++) {
+        const d = draftFrom(batch.shifts[batch.part].fields);
+        const cmp = C.compareToSaved(d, Store.all());
+        if (cmp.action === 'skip') { batch.skipped.push(shiftLabel(d)); continue; }
+        if (cmp.action === 'replace') wiz.replaceIds = cmp.matches.map(x => x.id);
+        return applyRead(res, file, batch.shifts[batch.part]);
+      }
+      batch.part = batch.shifts.length - 1;
+      return nextInBatch();
     } catch (e) {
       console.error(e);
       toast('Could not read that photo. You can type the numbers instead.');
@@ -510,17 +537,33 @@
     }
   }
 
-  function applyRead(res, file) {
-    const parsed = res.parsed;
-    wiz.ocr = { text: res.text, parsed };
-    const f = parsed.fields;
-    Object.assign(wiz.draft, {
+  /** The slip's fields as shift fields. */
+  function draftFrom(f) {
+    return {
       date: f.date || today(),
       job: f.job || '', timeIn: f.timeIn || '', timeOut: f.timeOut || '',
       hours: f.hoursShift, hoursWeek: f.hoursWeek,
       sales: f.sales, chargeTips: f.chargeTips, tipShare: f.tipShare, declaredTips: f.declaredTips, carryOver: f.carryOver,
       source: 'photo',
-    });
+    };
+  }
+
+  function applyRead(res, file, parsed) {
+    parsed = parsed || res.parsed;
+    wiz.ocr = { text: res.text, parsed };
+    const f = parsed.fields;
+    Object.assign(wiz.draft, draftFrom(f));
+    if (wiz.replaceIds.length) {
+      // this slip covers shift(s) already saved: saving replaces them, and keeps the cash you typed for them
+      const old = wiz.replaceIds.map(id => Store.get(id));
+      const add = k => old.some(x => C.num(x[k]) !== null) ? C.round2(old.reduce((t, x) => t + (C.num(x[k]) || 0), 0)) : undefined;
+      wiz.draft.cashTips = add('cashTips'); wiz.draft.tipIn = add('tipIn');
+      wiz.draft.breakMinutes = old.reduce((t, x) => t + (x.breakMinutes || 0), 0) || undefined;
+      wiz.draft.jobId = old[0].jobId;
+      const n = old.length;
+      $('#dup-note').innerHTML = `⚠️ This slip covers ${n === 1 ? 'a shift' : n + ' shifts'} you already saved (${old.map(x => esc(shiftLabel(x)) + ', ' + C.money(C.shiftPay(x).total)).join('; ')}) with different numbers. Saving <b>replaces ${n === 1 ? 'it' : 'them'}</b>, so nothing is counted twice.`;
+      $('#dup-note').hidden = false;
+    }
     wiz.declaredTouched = f.declaredTips !== null; wiz.hoursTouched = f.hoursShift !== null;
     fillSlipForm();
     const map = { hoursShift: 'hours' };
@@ -535,13 +578,19 @@
   }
 
   function nextInBatch(msg) {
+    if (batch.part < batch.shifts.length - 1) {
+      if (msg) toast(msg);
+      return openBatchItem(batch.index, batch.part + 1);
+    }
     if (batch.index < batch.files.length - 1) {
       if (msg) toast(msg);
       return openBatchItem(batch.index + 1);
     }
-    const n = batch.files.length, saved = batch.saved;
+    const n = batch.files.length, saved = batch.saved, skipped = batch.skipped, many = inBatch();
     endBatch();
-    toast(`Done: saved ${saved} of ${n} slips`);
+    const dupText = skipped.length ? ` Already saved, not added again: ${skipped.join(', ')}.` : '';
+    if (many) toast(`Done: saved ${saved} ${saved === 1 ? 'shift' : 'shifts'}${n > 1 ? ` from ${n} slips` : ''}.${dupText}`);
+    else toast(saved ? msg || 'Saved' : dupText.trim() || 'Skipped');
     show('home');
   }
 
@@ -811,7 +860,7 @@
       case 'back': return back();
       case 'cancel':
         wiz.editing = false;
-        if (batch.files.length > 1) return nextInBatch('Skipped');
+        if (inBatch()) return nextInBatch('Skipped');
         endBatch();
         return show('home');
       case 'cash-zero': fCash.cashTips.value = '0'; return fCash.requestSubmit ? fCash.requestSubmit() : fCash.dispatchEvent(new Event('submit', { cancelable: true }));

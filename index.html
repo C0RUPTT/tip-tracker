@@ -52,7 +52,7 @@
           <input type="file" accept="image/*" id="photo-library" multiple>
         </label>
         <button class="btn big" data-action="manual">⌨️ Type it in</button>
-        <p class="hint">Behind on slips? Pick several photos at once and go through them one by one.</p>
+        <p class="hint">Behind on slips? Pick several photos at once and go through them one by one. Worked a double? One checkout sheet with lunch and dinner on it becomes two shifts, and a shift you already saved is never added twice.</p>
         <p class="hint">Photo tip: lay the slip flat, fill the screen with it, good light, no shadows. The photo is read on this phone and is not saved.</p>
         <div id="ocr-status" class="ocr-status" hidden>
           <div class="spinner"></div><span id="ocr-msg">Reading slip…</span>
@@ -63,6 +63,7 @@
       <form class="step" data-step="slip" id="form-slip" novalidate>
         <h2 id="slip-heading">Check the slip numbers</h2>
         <p class="hint" id="slip-hint"></p>
+        <p class="notice" id="dup-note" hidden></p>
         <img id="slip-thumb" class="thumb" alt="Your slip photo" hidden>
         <div class="grid2">
           <label>Date <input type="date" name="date" required></label>

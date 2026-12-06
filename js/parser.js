@@ -19,6 +19,12 @@
  *   text   "TP Server"  -> "TP Server"
  *   date   "11/29/2026" -> "2026-11-29" (searched anywhere on the slip)
  *
+ * Double shifts: when you work lunch AND dinner, the checkout sheet prints a
+ * block for each shift (Job, Time in, Time out, Hours, tips...). parseShifts()
+ * splits the sheet wherever a field starts over and returns one parse per
+ * shift. A block that is only the sum of the others (a "total") is dropped,
+ * so nothing is counted twice.
+ *
  * The employee name on the slip is deliberately never read or stored.
  * ───────────────────────────────────────────────────────────────────────────
  */
@@ -240,7 +246,80 @@
     return { fields, found, lines: a.lines.concat(['— second read —'], b.lines), missing };
   }
 
-  const api = { SLIP_FIELDS, parseSlip, mergeParses, readMoney, readHM, readTime, readDate, editDistance };
+  // ── several shifts on one sheet (lunch + dinner) ───────────────────────
+
+  const SHIFT_KEYS = ['timeIn', 'timeOut', 'hoursShift', 'tipShare', 'declaredTips', 'chargeTips'];
+  const keyCount = p => SHIFT_KEYS.filter(k => p.fields[k] !== null && p.found[k] !== 'computed').length;
+
+  /** Split the sheet's lines into blocks: a new block starts where a field shows up a second time. */
+  function splitBlocks(lines) {
+    const starts = [0];
+    let seen = new Set(), lastField = -1;
+    lines.forEach((line, i) => {
+      const c = classify(line);
+      if (!c) return;
+      const k = c.field.key;
+      if (seen.has(k)) {
+        // the new block begins after the previous block's last field (and its values),
+        // so a header like "Employee Clock Out" or "DINNER" goes with the shift it names
+        let s = i;
+        while (s - 1 > lastField && !isValueOnly(lines[s - 1])) s--;
+        if (s > starts[starts.length - 1]) starts.push(s);
+        seen = new Set();
+      }
+      seen.add(k); lastField = i;
+    });
+    return starts.map((s, j) => lines.slice(s, starts[j + 1]));
+  }
+
+  const near = (a, b, eps) => a !== null && b !== null && Math.abs(a - b) <= eps;
+  const sum = (ps, k) => ps.reduce((t, p) => (t === null || p.fields[k] === null ? null : t + p.fields[k]), 0);
+
+  /** Is this block just the total of the others (same hours and tips added up)? */
+  function isTotal(p, others) {
+    if (others.length < 2 || p.fields.timeIn !== null || p.fields.hoursShift === null) return false;
+    if (!near(p.fields.hoursShift, sum(others, 'hoursShift'), 2 / 60)) return false;
+    const d = p.fields.declaredTips;
+    return d === null || near(d, sum(others, 'declaredTips'), 0.02);
+  }
+
+  /**
+   * parseShifts(text) -> [parse, parse, ...], one per shift on the sheet (always at least one).
+   * A plain one-shift slip gives exactly what parseSlip gives.
+   */
+  function parseShifts(text) {
+    const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const blocks = splitBlocks(lines);
+    if (blocks.length < 2) return [parseSlip(text)];
+    // a scrap with fewer than 2 shift numbers (an OCR misread) is not a shift: join it to its neighbour
+    let groups = blocks.slice();
+    for (let changed = true; changed && groups.length > 1;) {
+      changed = false;
+      for (let i = 0; i < groups.length; i++) {
+        if (keyCount(parseSlip(groups[i].join('\n'))) >= 2) continue;
+        const j = i > 0 ? i - 1 : 1;
+        const [a, b] = j < i ? [j, i] : [i, j];
+        groups.splice(a, 2, groups[a].concat(groups[b]));
+        changed = true; break;
+      }
+    }
+    let parses = groups.map(g => parseSlip(g.join('\n')));
+    if (parses.length > 2) parses = parses.filter((p, i) => !isTotal(p, parses.filter((_, j) => j !== i)));
+    // the date is usually printed once at the top: share it with every shift
+    const date = readDate(lines.join('\n'));
+    for (const p of parses) {
+      if (!p.fields.date && date) { p.fields.date = date; p.found.date = 'same line'; p.missing = p.missing.filter(k => k !== 'date'); }
+    }
+    return parses;
+  }
+
+  /** Combine two reads of the same sheet, shift by shift. */
+  function mergeShiftLists(a, b) {
+    if (a.length === b.length) return a.map((p, i) => mergeParses(p, b[i]));
+    return b.length > a.length ? b : a; // the read that found more shifts wins
+  }
+
+  const api = { SLIP_FIELDS, parseSlip, parseShifts, mergeParses, mergeShiftLists, readMoney, readHM, readTime, readDate, editDistance };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SlipParser = api;
 })(typeof self !== 'undefined' ? self : this);

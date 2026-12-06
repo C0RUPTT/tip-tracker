@@ -113,7 +113,8 @@
   const KEY_FIELDS = ['date', 'hoursShift', 'tipShare', 'declaredTips', 'chargeTips'];
 
   /**
-   * Reads one slip photo. Returns { text, parsed, passes }.
+   * Reads one slip photo. Returns { text, parsed, shifts, passes }.
+   * `shifts` has one parse per shift on the sheet (lunch + dinner = 2); `parsed` is the first.
    * Pass 1: grey + contrast. If any key number is missing, pass 2: black-and-white, merged in.
    */
   async function readSlip(file, onProgress) {
@@ -121,16 +122,16 @@
     const canvas = await prepare(file);
     const worker = await getWorker(onProgress);
     const first = await worker.recognize(canvas);
-    let parsed = P.parseSlip(first.data.text);
+    let shifts = P.parseShifts(first.data.text);
     let text = first.data.text, passes = 1;
-    if (KEY_FIELDS.some(k => parsed.fields[k] === null)) {
+    if (shifts.some(p => KEY_FIELDS.some(k => p.fields[k] === null))) {
       if (onProgress) onProgress({ status: 'second look', progress: 0 });
       const second = await worker.recognize(binarize(canvas));
-      parsed = P.mergeParses(parsed, P.parseSlip(second.data.text));
+      shifts = P.mergeShiftLists(shifts, P.parseShifts(second.data.text));
       text += '\n— second read —\n' + second.data.text;
       passes = 2;
     }
-    return { text, parsed, passes };
+    return { text, parsed: shifts[0], shifts, passes };
   }
 
   root.SlipOCR = { readSlip };
