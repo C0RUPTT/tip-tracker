@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.8.1';
+  const APP_VERSION = '1.9.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -611,7 +611,7 @@
       Store.setSetting('lastJobId', s.jobId);
       Store.upsertJob({ id: s.jobId, wage: s.wage });
     }
-    calMonth = s.date.slice(0, 7); calDay = s.date;
+    calMonth = s.date.slice(0, 7); calDay = null; // the calendar opens on that month, whole-month view
     wiz.editing = false;
     const movedText = moved.length ? ` Also moved ${moved.join(', ')}.` : '';
     if (inBatch()) { batch.saved++; batch.moved.push(...moved); return nextInBatch('Saved: ' + C.money(C.shiftPay(Store.get(s.id)).total) + movedText); }
@@ -775,16 +775,15 @@
   $('#photo-library').addEventListener('change', e => startPhotos(e.target.files));
 
   // ── calendar ───────────────────────────────────────────────────────────
-  let calMonth = today().slice(0, 7), calDay = today();
+  // calDay = the day tapped (its breakdown shows at the top), or null for the whole month
+  let calMonth = today().slice(0, 7), calDay = null;
   function renderCalendar() {
     const [y, m] = calMonth.split('-').map(Number);
     $('#month-label').textContent = MONTHS[m - 1] + ' ' + y;
     const all = Store.all();
     const inMonth = all.filter(s => s.date.startsWith(calMonth));
-    const sum = C.summarize(inMonth);
-    $('#month-summary').innerHTML = inMonth.length
-      ? `<b>${C.money(sum.total)}</b> earned · ${sum.count} ${sum.count === 1 ? 'shift' : 'shifts'} · ${C.formatHoursLong(sum.hours)} · <b>${C.money(sum.effectiveHourly)}/hr</b>`
-      : 'No shifts this month.';
+    if (calDay && !calDay.startsWith(calMonth)) calDay = null;
+    renderCalSummary(inMonth);
     const first = new Date(y, m - 1, 1);
     const lead = (first.getDay() + 6) % 7;
     const daysIn = new Date(y, m, 0).getDate();
@@ -804,10 +803,38 @@
     $('#cal').innerHTML = html;
     renderDay();
   }
+  /** The box above the calendar: the tapped day's breakdown, or the whole month's. */
+  function renderCalSummary(inMonth) {
+    const box = $('#month-summary'), r = rate();
+    const list = calDay ? inMonth.filter(s => s.date === calDay) : inMonth;
+    const sum = C.summarize(list, r, isTaxed);
+    const [y, m] = calMonth.split('-').map(Number);
+    const title = calDay ? prettyDate(calDay, true).replace(/, \d{4}$/, '') : MONTHS[m - 1] + ' ' + y;
+    const back = calDay ? '<button class="link" data-action="cal-month">Whole month</button>' : '';
+    box.classList.toggle('day-mode', !!calDay);
+    if (!list.length) {
+      box.innerHTML = `<div class="cs-head"><b>${title}</b>${back}</div><p class="cs-empty">${calDay ? 'No shift saved for this day. Tap it again for the whole month.' : 'No shifts this month.'}</p>`;
+      return;
+    }
+    const row = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${v}</b></div>`;
+    const days = new Set(list.map(s => s.date)).size;
+    box.innerHTML = `<div class="cs-head"><b>${title}</b>${back}</div>
+      <div class="cs-big">${C.money(sum.total)} <small>earned</small></div>
+      <div class="cs-line">${C.formatHoursLong(sum.hours)} · <b>${sum.effectiveHourly === null ? '—' : C.money(sum.effectiveHourly) + ' an hour'}</b>${calDay ? '' : ` · ${sum.count} ${sum.count === 1 ? 'shift' : 'shifts'}`}</div>
+      <div class="cs-rows">
+        ${row('Tips', C.money(sum.tips))}
+        ${row('Wages', C.money(sum.wages))}
+        ${sum.kept !== null ? row('You keep ≈', C.money(sum.kept), 'kept') : ''}
+        ${calDay ? '' : row('Average day you worked', C.money(sum.total / days) + ` <small>(${days} ${days === 1 ? 'day' : 'days'})</small>`)}
+      </div>
+      ${calDay ? '' : '<p class="cs-hint">Tap a day for its breakdown.</p>'}`;
+  }
+
   function renderDay() {
-    const ds = Store.all().filter(s => s.date === calDay);
-    $('#day-label').textContent = prettyDate(calDay, true);
-    $('#day-shifts').innerHTML = ds.length ? ds.map(shiftRow).join('') : '<li class="empty">No shift saved for this day.</li>';
+    const [y, m] = calMonth.split('-').map(Number);
+    const ds = Store.all().filter(s => (calDay ? s.date === calDay : s.date.startsWith(calMonth)));
+    $('#day-label').textContent = calDay ? prettyDate(calDay, true) : `All shifts in ${MONTHS[m - 1]}`;
+    $('#day-shifts').innerHTML = ds.length ? ds.map(shiftRow).join('') : `<li class="empty">${calDay ? 'No shift saved for this day.' : 'No shifts this month.'}</li>`;
   }
 
   // ── stats: totals for a week / month / year / custom range ─────────────
@@ -1021,7 +1048,7 @@
     if (!t) return;
     if (t.dataset.goto) { e.preventDefault(); return show(t.dataset.goto); }
     if (t.dataset.view) return show(t.dataset.view);
-    if (t.dataset.day) { calDay = t.dataset.day; return renderCalendar(); }
+    if (t.dataset.day) { calDay = calDay === t.dataset.day ? null : t.dataset.day; return renderCalendar(); } // tap again: whole month
     if (t.dataset.id) return openDetail(t.dataset.id);
     if (t.dataset.period) { stats.period = t.dataset.period; stats.anchor = today(); return renderCharts(); }
     if (t.dataset.pickJob) {
@@ -1039,6 +1066,7 @@
       case 'cash-zero': fCash.cashTips.value = '0'; return fCash.requestSubmit ? fCash.requestSubmit() : fCash.dispatchEvent(new Event('submit', { cancelable: true }));
       case 'save': return save();
       case 'ot-auto': wiz.draft.otManual = false; return prepareOvertime();
+      case 'cal-month': calDay = null; return renderCalendar();
       case 'prev-month': case 'next-month': {
         const [y, m] = calMonth.split('-').map(Number);
         const d = new Date(y, m - 1 + (t.dataset.action === 'next-month' ? 1 : -1), 1);

@@ -118,7 +118,14 @@ table.breakdown { width: 100%; border-collapse: collapse; font-size: 15px; margi
 /* calendar */
 .month-nav { display: flex; align-items: center; justify-content: space-between; }
 .month-nav h2 { margin: 0; }
-.month-summary { text-align: center; color: var(--muted); font-size: 15px; margin: 8px 0 10px; }
+.month-summary { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin: 8px 0 10px; color: var(--muted); font-size: 15px; }
+.month-summary.day-mode { border-color: var(--accent); background: var(--accent-soft); }
+.month-summary .cs-head { display: flex; justify-content: space-between; align-items: center; color: var(--text); }
+.month-summary .cs-head .link { background: none; border: 0; color: var(--accent); font: inherit; font-weight: 700; padding: 4px 0; }
+.month-summary .cs-big { font-size: 30px; font-weight: 800; color: var(--text); margin: 4px 0 0; }
+.month-summary .cs-big small { font-size: 15px; font-weight: 500; color: var(--muted); }
+.month-summary .cs-line { margin-bottom: 6px; }
+.month-summary .cs-empty, .month-summary .cs-hint { margin: 6px 0 0; font-size: 14px; }
 .month-summary b { color: var(--text); }
 .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
 .cal .dow { text-align: center; font-size: 12px; color: var(--muted); padding: 2px 0; }

@@ -104,6 +104,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.setInputFiles('#photo-library', slip);
   await page.waitForSelector('[data-step="slip"]:not([hidden])', { timeout: 120000 });
   const v = async n => page.inputValue(`#form-slip [name="${n}"]`);
+  const selectDay = async iso => { if (!(await page.getAttribute(`[data-day="${iso}"]`, 'class')).includes('sel')) await page.click(`[data-day="${iso}"]`); };
   const got = {
     date: await v('date'), job: await v('job'), timeIn: await v('timeIn'), timeOut: await v('timeOut'), hours: await v('hours'),
     sales: await v('sales'), chargeTips: await v('chargeTips'), tipShare: await v('tipShare'), declaredTips: await v('declaredTips'), carryOver: await v('carryOver'),
@@ -179,10 +180,24 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.evaluate(() => { document.querySelector('[data-action=prev-month]'); });
   const label = await page.textContent('#month-label');
   if (!/November 2026/.test(label)) await page.click('[data-action=prev-month]');
-  await page.click('[data-day="2026-11-29"]');
-  assert.match(await page.textContent('#month-summary'), /2 shifts/);
+  // no day picked: the whole month
+  let summary = await page.textContent('#month-summary');
+  assert.match(summary, /November 2026/); assert.match(summary, /2 shifts/); assert.match(summary, /Average day you worked/);
+  assert.match(await page.textContent('#day-label'), /All shifts in November/);
+  // a day picked: that day's breakdown
+  await selectDay('2026-11-29');
+  summary = await page.textContent('#month-summary');
+  assert.match(summary, /Sunday, November 29/); assert.match(summary, /\$204\.25 earned/); assert.match(summary, /8h 19m · \$24\.56 an hour/);
+  assert.match(summary, /Tips\s*\$186\.54/); assert.match(summary, /Whole month/);
   assert.match(await page.textContent('[data-day="2026-11-29"]'), /\$204/);
   await page.screenshot({ path: path.join(OUT, '6-calendar.png'), fullPage: true });
+  // tap it again: back to the whole month
+  await page.click('[data-day="2026-11-29"]');
+  assert.match(await page.textContent('#month-summary'), /2 shifts/);
+  await selectDay('2026-11-29');
+  await page.click('[data-action=cal-month]');
+  assert.match(await page.textContent('#month-summary'), /Tap a day for its breakdown/);
+  await selectDay('2026-11-29');
   await page.click('#day-shifts .shift-row');
   assert.match(await page.textContent('#detail-body'), /\$204\.25/);
   await page.screenshot({ path: path.join(OUT, '7-detail.png') });
@@ -234,7 +249,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   assert.match(await page.textContent('#sum-month'), /You keep/);
   await page.screenshot({ path: path.join(OUT, '11-home-with-wage.png'), fullPage: true });
   await page.click('.tabbar >> text=Calendar');
-  await page.click('[data-day="2026-11-29"]');
+  await selectDay('2026-11-29');
   await page.click('#day-shifts .shift-row');
   // wages 17.71 + declared 166.54 = 184.25; 15% = 27.64; 204.25 - 27.64 = 176.61 (cash $20 kept in full)
   assert.match(await page.textContent('#detail-body'), /You keep \(estimate\)\s*\$176\.61/);
@@ -502,7 +517,8 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.evaluate(() => Store.remove(Store.all().find(s => s.date === '2027-01-20').id));
   await page.click('.tabbar >> text=Calendar');
   while ((await page.textContent('#month-label')) !== 'December 2026') await page.click('[data-action=next-month]');
-  await page.click('[data-day="2026-12-05"]');
+  await selectDay('2026-12-05');
+  assert.match(await page.textContent('#month-summary'), /\$116\.97/);
   const rows = await page.$$eval('#day-shifts .shift-row', els => els.map(e => e.textContent.replace(/\s+/g, ' ')));
   assert.equal(rows.length, 3, 'both regular shifts and the banquet show on Saturday');
   assert.ok(rows.some(r => /Banquet ÷2/.test(r) && /\$59\.69/.test(r)));
