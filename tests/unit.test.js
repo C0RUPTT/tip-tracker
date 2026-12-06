@@ -398,13 +398,13 @@ test('no double counting: scanning a shift that is already saved', () => {
   assert.equal(C.compareToSaved(Object.assign(read(lunch), { date: '2026-11-30' }), [lunch]).action, 'new');
   // same shift, numbers changed (slip reprinted later): replaces the saved one
   const r = C.compareToSaved(Object.assign(read(lunch), { declaredTips: 80, chargeTips: 104.1 }), [lunch, dinner]);
-  assert.equal(r.action, 'replace'); assert.deepEqual(r.matches.map(x => x.id), ['l']);
-  // the whole double saved as one shift, then the lunch slip: already counted
+  assert.equal(r.action, 'overlap'); assert.equal(r.suggest, 'replace'); assert.deepEqual(r.matches.map(x => x.id), ['l']);
+  // the whole double saved as one shift, then the lunch slip (same time in): suggested as the same shift
   const whole = { id: 'w', date: '2026-11-29', timeIn: '10:58', timeOut: '21:05', hours: 8 + 39 / 60, declaredTips: 178.54 };
-  assert.equal(C.compareToSaved(read(lunch), [whole]).action, 'skip');
-  // lunch and dinner saved, then one slip for the whole day: it replaces both
+  assert.deepEqual([C.compareToSaved(read(lunch), [whole]).action, C.compareToSaved(read(lunch), [whole]).suggest], ['overlap', 'replace']);
+  // lunch and dinner saved, then one slip for the whole day: suggested to replace both
   const r2 = C.compareToSaved(read(whole), [lunch, dinner]);
-  assert.equal(r2.action, 'replace'); assert.deepEqual(r2.matches.map(x => x.id).sort(), ['d', 'l']);
+  assert.equal(r2.action, 'overlap'); assert.equal(r2.suggest, 'replace'); assert.deepEqual(r2.matches.map(x => x.id).sort(), ['d', 'l']);
   // no times on the saved one: matched by the same hours and tips
   assert.equal(C.compareToSaved(read(lunch), [Object.assign({}, lunch, { timeIn: '', timeOut: '' })]).action, 'skip');
 });
@@ -419,4 +419,117 @@ test('cash tips are never taxed: not in deductions, not in the tax estimate', ()
   const T = require('../js/tax.js');
   const a = T.estimateFromShifts([base], '2026-11-30'), b = T.estimateFromShifts([Object.assign({}, base, { cashTips: 500 })], '2026-11-30');
   assert.equal(b.total, a.total); assert.equal(b.rate, a.rate);
+});
+
+test('banquet checkout during the regular shift: tips count, shared time counts once', () => {
+  const shift = { id: 'r', date: '2026-12-05', timeIn: '11:00', timeOut: '21:00', hours: 10, declaredTips: 150 };
+  const banquet = { date: '2026-12-05', timeIn: '14:00', timeOut: '17:30', hours: 3.5, declaredTips: 220 };
+  const cmp = C.compareToSaved(banquet, [shift]);
+  assert.equal(cmp.action, 'overlap'); assert.equal(cmp.suggest, 'extra');
+  assert.equal(C.overlapMinutes(banquet, shift), 210);
+  // regular shift saved first: the banquet gives up its time
+  assert.deepEqual(C.splitOverlap(banquet, [shift]), { own: ['r'], shrink: [] });
+  const saved = Object.assign({ id: 'b', slipHours: 3.5, overlapIds: ['r'] }, banquet);
+  saved.hours = C.countedHours(saved, [shift]);
+  assert.equal(saved.hours, 0);
+  const day = C.summarize([shift, saved]);
+  assert.equal(day.hours, 10);                // 11:00-21:00 once, not 13.5 hours
+  assert.equal(day.tips, 370);                // both checkouts' tips
+  // banquet runs past clock out: only the extra time counts
+  const late = Object.assign({}, banquet, { timeIn: '19:00', timeOut: '22:30', slipHours: 3.5 });
+  assert.equal(C.countedHours(late, [shift]), 1.5);
+  // banquet saved first, then the regular shift: the banquet (the shorter one) gives up the time
+  const b2 = Object.assign({ id: 'b' }, banquet);
+  assert.equal(C.compareToSaved(Object.assign({}, shift, { id: undefined }), [b2]).suggest, 'extra');
+  assert.deepEqual(C.splitOverlap(Object.assign({}, shift, { id: undefined }), [b2]), { own: [], shrink: ['b'] });
+  // scanning the banquet slip again: same slip hours and tips -> already saved
+  assert.equal(C.compareToSaved(Object.assign({}, banquet), [shift, saved]).action, 'skip');
+});
+
+// ── what OCR really made of a folded, real lunch + dinner sheet and a banquet slip (names removed) ──
+const REAL_DOUBLE_OCR = `:        Employee Clock Out             w= a de ;
+Unit # 28                 12/05/2026 b>, 5 2
+EE —         0:53 PH     a =
+BP Server                           Re
+/            Time in:          12:45 PM                pray ga ©
+, Ses   Time out:        4:06 PM            4        SK
+.    pl Hours this shift: 03:21                i            == =
+(ll Hours this week: 10:54                 E             a
+‘         Sales:          $363.79                 E                =
+.  2         Tipshare:        $15.46                 e                 z
+       Carry Over Tips: $0.00                  E
+2 Ue    Declared Tips: $27.43               :
+pas Wl Charge Tips:     $42.89
+-            Bik TIP TRACKING *o            |                 :
+AEE A Job: TP Server                           E
+Ce        Time in:           4:28 PM               i
+er        iRmEsOUL:      8:53 PM               E
+Ca        Hours this shift: 04:25
+=         Hours this week: 15:19
+Te         Sales:          $277.35
+A         Tipshare:        $11.79                      x         v,
+Er        lM Carry Over Tips: $0.00                 :                 :
+<7             Declared Tips: $29.85
+=                 Charge Tips:      $41.64
+-                  kkk TIP TRACKING *ok+
+Ry        This is verification for hours                       N            :
+a          WH [Keep this for your records                                 x
+Federal law requires you to report     | =        py`;
+
+test('real lunch + dinner sheet: both shifts, and a garbled "Time out" is worked out from the hours', () => {
+  const s = P.parseShifts(REAL_DOUBLE_OCR).map(p => p.fields);
+  assert.equal(s.length, 2);
+  assert.deepEqual([s[0].date, s[0].timeIn, s[0].timeOut, C.formatHM(s[0].hoursShift), s[0].declaredTips, s[0].chargeTips, s[0].tipShare], ['2026-12-05', '12:45', '16:06', '3:21', 27.43, 42.89, 15.46]);
+  assert.deepEqual([s[1].date, s[1].timeIn, s[1].timeOut, C.formatHM(s[1].hoursShift), s[1].declaredTips, s[1].chargeTips, s[1].tipShare], ['2026-12-05', '16:28', '20:53', '4:25', 29.85, 41.64, 11.79]);
+  assert.equal(s[0].banquet, false);
+});
+
+const BANQUET_PASS1 = `= — 3             Employee Clock Out             fb, Sea  > :
+Fammmm Unit 4 20            12/06/2026 cA
+r ae  Banquet 1                    08:48 PM   7  x Je
+ER Job: TP Server                      a
+of BRRLEEUE          6:34 PM             Ge
+> Time out:          3:48 PM              %      re
+BRIN fours this shift: 02:14                    LSE
+SE 0Us this week:   04:58                 =     :
+Ee Colcs:            $720.70              a
+se,    Carry Over Tips: $0.00
+a     Declared Tips: $119.37                 =
+=     Charge Tips:     $150.00               E
+——               sxx TIP TRACKING **             A
+Report 100% of your tips!!          2           |`;
+const BANQUET_PASS2 = `ro         Employee Clock Out          RY: Gp . Li
+grec Unit # 28                 12/05/2026 WEAR esis oar
+== eed Job: TP Server                          rT
+= Fa line nm         5:34 PM            BF x 2 4
+a. Oo Time out:           8:48 PM               \\ EN
+SESW Hours this shift: 02:14                ew ae =
+=  Hours this week: ~~ 04:58               N=
+Eo] Sales:           $720.70                EE
+= V4 carry Over Tips: $0.00                  Et ue
+= 4    Declared Tips: ~~ $113.37              A Ef oneE
+=F AY Charge Tips:     $150.00                 EE`;
+
+test('real banquet slip: misread times are fixed by the hours and the printed time; a date the two reads disagree on is flagged', () => {
+  const [b] = P.mergeShiftLists(P.parseShifts(BANQUET_PASS1), P.parseShifts(BANQUET_PASS2));
+  const f = b.fields;
+  assert.equal(f.banquet, true);
+  assert.deepEqual([f.timeIn, f.timeOut, C.formatHM(f.hoursShift)], ['18:34', '20:48', '2:14']); // not 3:48 PM / 5:34 PM
+  assert.deepEqual([f.declaredTips, f.chargeTips, f.tipShare], [119.37, 150, 30.63]);          // not $113.37
+  assert.equal(b.found.date, 'check');
+  assert.deepEqual([f.date, b.dateAlt].sort(), ['2026-12-05', '2026-12-06']);
+});
+
+test('banquet: tips split between the servers, no hours, never mistaken for the regular shift', () => {
+  const dinner = { id: 'd', date: '2026-12-05', timeIn: '16:28', timeOut: '20:53', hours: 4 + 25 / 60, wage: 16.8, declaredTips: 29.85, chargeTips: 41.64, tipShare: 11.79 };
+  const banquet = { id: 'b', date: '2026-12-05', banquet: true, shareCount: 2, timeIn: '18:34', timeOut: '20:48', slipHours: 2 + 14 / 60, hours: 0, declaredTips: 119.37, chargeTips: 150, tipShare: 30.63 };
+  const p = C.shiftPay(banquet);
+  assert.equal(p.declared, 59.69); assert.equal(p.hours, 0); assert.equal(p.wages, 0); assert.equal(p.total, 59.69);
+  assert.equal(C.compareToSaved(Object.assign({}, banquet, { id: undefined }), [dinner]).action, 'new');
+  assert.equal(C.compareToSaved(Object.assign({}, dinner, { id: undefined }), [banquet]).action, 'new');
+  assert.equal(C.compareToSaved(Object.assign({}, banquet, { id: undefined }), [dinner, banquet]).action, 'skip'); // the same banquet slip again
+  const day = C.summarize([dinner, banquet], 0.1);
+  assert.equal(C.formatHM(day.hours), '4:25');
+  assert.equal(day.declared, C.round2(29.85 + 59.69));
+  assert.equal(C.afterDeductions(banquet, 0.1, true).taxed, 59.69); // only your half goes to payroll
 });

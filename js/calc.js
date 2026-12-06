@@ -18,6 +18,10 @@
  *                     zero for a job that isn't paid through payroll (e.g. babysitting)
  *   You keep        = total pay - deductions          (cash tips not on the slip are kept in full)
  *
+ * Banquet / party checkouts (shift.banquet): printed for a banquet account, with the whole party's
+ * tips. Your part = the slip's tips / shift.shareCount (the servers who shared it). Tips only: the
+ * hours are already on your own clock-out, so they count 0 (shift.slipHours keeps what's printed).
+ *
  * Carry Over Tips is stored but never added or subtracted: its meaning is not
  * known yet (it was $0.00 on the only real slip), so a nonzero value is flagged.
  */
@@ -162,10 +166,14 @@
   }
 
   /** Full breakdown for one shift record. */
+  /** How many servers a banquet checkout's tips are split between (1 = not split). */
+  const shareOf = s => { const n = Math.round(num(s.shareCount) || 1); return n > 1 ? n : 1; };
+
   function shiftPay(shift) {
-    const declared = num(shift.declaredTips) !== null
+    const share = shareOf(shift);
+    const declared = (num(shift.declaredTips) !== null
       ? num(shift.declaredTips)
-      : (declaredFrom(shift.chargeTips, shift.tipShare) || 0);
+      : (declaredFrom(shift.chargeTips, shift.tipShare) || 0)) / share;
     const cash = num(shift.cashTips) || 0;
     const tipIn = num(shift.tipIn) || 0;
     const hours = paidHours(shift);
@@ -178,6 +186,7 @@
     const total = round2(wages + takeHomeTips);
     return {
       declared: round2(declared),
+      share,
       cash: round2(cash),
       tipIn: round2(tipIn),
       takeHomeTips,
@@ -266,7 +275,7 @@
     for (const s of shifts) {
       const p = shiftPay(s);
       t.total += p.total; t.hours += p.hours; t.otHours += p.otHours; t.tips += p.takeHomeTips; t.wages += p.wages;
-      t.chargeTips += num(s.chargeTips) || 0; t.tipShare += num(s.tipShare) || 0;
+      t.chargeTips += (num(s.chargeTips) || 0) / p.share; t.tipShare += (num(s.tipShare) || 0) / p.share;
       t.declared += p.declared; t.cash += p.cash; t.tipIn += p.tipIn; t.sales += num(s.sales) || 0;
       const a = afterDeductions(s, rate, isTaxed ? isTaxed(s) : true);
       if (a) t.kept += a.kept;
@@ -295,37 +304,71 @@
   const sameHours = (a, b) => { const x = num(a), y = num(b); return x !== null && y !== null && Math.abs(x - y) < 1.5 / 60; };
   /** Same numbers as the slip printed them (things you add yourself, like cash, are not compared). */
   function sameSlip(a, b) {
-    return sameHours(a.hours, b.hours) && (!a.timeOut || !b.timeOut || a.timeOut === b.timeOut) &&
+    return sameHours(slipHoursOf(a), slipHoursOf(b)) && (!a.timeOut || !b.timeOut || a.timeOut === b.timeOut) &&
       ['declaredTips', 'chargeTips', 'tipShare'].every(k => sameMoney(a[k], b[k]));
+  }
+  /** Hours printed on the slip (a shift that shares time with another counts fewer: see countedHours). */
+  const slipHoursOf = s => (num(s.slipHours) !== null ? num(s.slipHours) : num(s.hours));
+  const spanLength = s => { const p = span(s); return p ? p[1] - p[0] : Math.round((slipHoursOf(s) || 0) * 60); };
+
+  /** Minutes two shifts on the same day share (0 if a time in/out is missing). */
+  function overlapMinutes(a, b) {
+    if (!a || !b || a.date !== b.date) return 0;
+    const x = span(a), y = span(b);
+    return x && y ? Math.max(0, Math.min(x[1], y[1]) - Math.max(x[0], y[0])) : 0;
   }
 
   /**
-   * Checks a shift read from a slip against the saved ones, so a shift is never counted twice
-   * (e.g. the lunch slip was saved, then the lunch + dinner checkout sheet is scanned).
-   * Returns { action, matches }:
+   * Hours to count for a shift that shares time with others (e.g. a banquet checkout during your
+   * regular shift: you were on the clock once, so that time is counted once). others = the shifts
+   * whose time it gives up. Slip hours minus the shared minutes, never below 0.
+   */
+  function countedHours(shift, others) {
+    const mins = (others || []).reduce((t, o) => t + overlapMinutes(shift, o), 0);
+    return Math.max(0, Math.round(((slipHoursOf(shift) || 0) - mins / 60) * 60) / 60);
+  }
+
+  /**
+   * Checks a shift read from a slip against the saved ones, so nothing is counted twice.
+   * Returns { action, matches, suggest }:
    *   'new'      nothing saved overlaps it
-   *   'skip'     already saved: the same shift (same numbers), or inside a longer saved shift
-   *   'replace'  overlaps saved shift(s) with different numbers: saving it replaces them (matches)
+   *   'skip'     already saved: the same shift with the same numbers
+   *   'overlap'  its times overlap saved shift(s) (matches). You choose what it is; suggest is the likely one:
+   *                'extra'    more tips during a shift (a banquet or party with its own checkout):
+   *                           save it, count its tips, but count the shared time only once
+   *                'replace'  the same shift with new numbers (same time in), or one slip for
+   *                           several saved shifts: saving replaces them
    */
   function compareToSaved(shift, saved) {
-    const others = (saved || []).filter(x => x.date === shift.date && x.id !== shift.id);
+    // a banquet checkout and your own clock-out are different accounts: they never stand for each other
+    const others = (saved || []).filter(x => x.date === shift.date && x.id !== shift.id && !x.banquet === !shift.banquet);
     const sp = span(shift);
     const matches = others.filter(x => {
       const xp = span(x);
-      if (sp && xp) return Math.min(sp[1], xp[1]) - Math.max(sp[0], xp[0]) > 0; // times overlap
+      if (sp && xp) return overlapMinutes(shift, x) > 0;
       if (shift.timeIn && x.timeIn) return shift.timeIn === x.timeIn;
       return sameSlip(shift, x) && num(shift.declaredTips) !== null && num(x.declaredTips) !== null;
     });
     if (!matches.length) return { action: 'new', matches };
     const same = matches.find(x => sameSlip(shift, x));
-    if (same) return { action: 'skip', matches: [same], why: 'same' };
-    const xp = matches.length === 1 && span(matches[0]);
-    if (sp && xp && xp[0] <= sp[0] && xp[1] >= sp[1] && xp[1] - xp[0] > sp[1] - sp[0]) return { action: 'skip', matches, why: 'inside' };
-    return { action: 'replace', matches };
+    if (same) return { action: 'skip', matches: [same] };
+    const sameStart = matches.some(x => shift.timeIn && x.timeIn === shift.timeIn);
+    const suggest = !sp || sameStart || matches.length > 1 ? 'replace' : 'extra';
+    return { action: 'overlap', matches, suggest };
+  }
+
+  /**
+   * Saving a slip as extra tips during shift(s) it overlaps: the shorter of each pair gives up the
+   * shared time. Returns { own: [ids this shift gives time to], shrink: [ids that give time to it] }.
+   */
+  function splitOverlap(shift, matches) {
+    const own = [], shrink = [];
+    for (const m of matches) (spanLength(m) >= spanLength(shift) ? own : shrink).push(m.id);
+    return { own, shrink };
   }
 
   const api = {
-    compareToSaved,
+    compareToSaved, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,
