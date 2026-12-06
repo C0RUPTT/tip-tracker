@@ -182,13 +182,14 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   if (!/November 2026/.test(label)) await page.click('[data-action=prev-month]');
   // no day picked: the whole month
   let summary = await page.textContent('#month-summary');
-  assert.match(summary, /November 2026/); assert.match(summary, /2 shifts/); assert.match(summary, /Average day you worked/);
+  assert.match(summary, /2 shifts/); assert.doesNotMatch(summary, /Tips/);
   assert.match(await page.textContent('#day-label'), /All shifts in November/);
   // a day picked: that day's breakdown
   await selectDay('2026-11-29');
   summary = await page.textContent('#month-summary');
-  assert.match(summary, /Sunday, November 29/); assert.match(summary, /\$204\.25 earned/); assert.match(summary, /8h 19m · \$24\.56 an hour/);
-  assert.match(summary, /Tips\s*\$186\.54/); assert.match(summary, /Whole month/);
+  assert.match(summary, /Sun 11\/29 · \$204\.25 · 8h 19m · \$24\.56\/hr/);
+  assert.match(summary, /Tips \$186\.54 · Wages \$17\.71/);
+  assert.ok((await page.$eval('#month-summary', e => e.getBoundingClientRect().height)) < 70, 'the day breakdown stays small');
   assert.match(await page.textContent('[data-day="2026-11-29"]'), /\$204/);
   await page.screenshot({ path: path.join(OUT, '6-calendar.png'), fullPage: true });
   // tap it again: back to the whole month
@@ -196,7 +197,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   assert.match(await page.textContent('#month-summary'), /2 shifts/);
   await selectDay('2026-11-29');
   await page.click('[data-action=cal-month]');
-  assert.match(await page.textContent('#month-summary'), /Tap a day for its breakdown/);
+  assert.match(await page.textContent('#month-summary'), /2 shifts/);
   await selectDay('2026-11-29');
   await page.click('#day-shifts .shift-row');
   assert.match(await page.textContent('#detail-body'), /\$204\.25/);
@@ -518,7 +519,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('.tabbar >> text=Calendar');
   while ((await page.textContent('#month-label')) !== 'December 2026') await page.click('[data-action=next-month]');
   await selectDay('2026-12-05');
-  assert.match(await page.textContent('#month-summary'), /\$116\.97/);
+  assert.match(await page.textContent('#month-summary'), /Sat 12\/5 · \$247\.45 · 7h 46m · \$31\.86\/hr[\s\S]*Tips \$116\.97/);
   const rows = await page.$$eval('#day-shifts .shift-row', els => els.map(e => e.textContent.replace(/\s+/g, ' ')));
   assert.equal(rows.length, 3, 'both regular shifts and the banquet show on Saturday');
   assert.ok(rows.some(r => /Banquet ÷2/.test(r) && /\$59\.69/.test(r)));
