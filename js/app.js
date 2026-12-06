@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.9.1';
+  const APP_VERSION = '1.10.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -971,7 +971,10 @@
       </table>
       <p class="hint small">The federal tips deduction covers up to $25,000 of tips a year (2025–2028); Oregon kept it for 2026. Not included: credits like the Earned Income Credit, which would make your taxes lower. An estimate, not tax advice.</p>`;
 
-    $('#stub-list').innerHTML = stubs.map(p => `<li class="stub-row"><span>${p.date ? prettyDate(p.date) : 'Paystub'}: ${C.money(C.num(p.gross))} gross, ${C.money(C.num(p.deductions))} taken out <small>(${C.percent(C.num(p.deductions) / C.num(p.gross))})</small></span>
+    const advice = C.paystubAdvice(stubs, today());
+    $('#stub-advice').textContent = advice.text;
+    $('#stub-advice').className = 'check ' + (advice.old.length ? 'warn' : advice.status === 'plenty' || advice.status === 'good' ? 'ok' : '');
+    $('#stub-list').innerHTML = stubs.map(p => `<li class="stub-row"><span>${p.date ? prettyDate(p.date) : 'Paystub'}${advice.old.includes(p) ? ' <small>(old)</small>' : ''}: ${C.money(C.num(p.gross))} gross, ${C.money(C.num(p.deductions))} taken out <small>(${C.percent(C.num(p.deductions) / C.num(p.gross))})</small></span>
       <button data-action="del-stub" data-stub="${esc(p.id)}">Remove</button></li>`).join('');
     updateCalc();
   }
@@ -1000,7 +1003,8 @@
     Store.setSetting('paystubs', stubs);
     Store.setSetting('deductionSource', 'paystubs');
     fStub.reset();
-    toast('Paystub added: ' + C.percent(d / g) + ' taken out');
+    const more = C.PAYSTUBS_IDEAL - C.paystubAdvice(stubs, today()).recent;
+    toast('Paystub added: ' + C.percent(d / g) + ' taken out.' + (more > 0 ? ` Add ${more} more for the most accurate number.` : ' That\'s plenty for an accurate number.'));
     renderDeductions();
   });
 

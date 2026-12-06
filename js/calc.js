@@ -244,6 +244,28 @@
     return gross > 0 ? ded / gross : null;
   }
 
+  /**
+   * How many paystubs to add: 1 is enough to start, 2-3 recent ones is the sweet spot (the share
+   * taken out moves a little from check to check). Stubs from before this year or older than about
+   * 6 months are "old": withholding resets each January and changes with a raise or a new W-4.
+   * Returns { recent, old: [stubs], status: 'none'|'start'|'good'|'plenty', text }.
+   */
+  const PAYSTUBS_IDEAL = 3;
+  function paystubAdvice(stubs, todayISO) {
+    const today = parseISODate(todayISO || toISODate(new Date()));
+    const cutoff = new Date(today); cutoff.setMonth(cutoff.getMonth() - 6);
+    const yearStart = new Date(today.getFullYear(), 0, 1);
+    const isOld = p => p.date && (parseISODate(p.date) < cutoff || parseISODate(p.date) < yearStart);
+    const old = (stubs || []).filter(isOld), recent = (stubs || []).length - old.length;
+    let status, text;
+    if (!recent) { status = 'none'; text = `Add 2–3 recent paystubs for the most accurate number (${PAYSTUBS_IDEAL} is ideal). One is enough to start.`; }
+    else if (recent === 1) { status = 'start'; text = `1 recent paystub. Good start: add 1–2 more for the most accurate number (${PAYSTUBS_IDEAL} is ideal).`; }
+    else if (recent < PAYSTUBS_IDEAL) { status = 'good'; text = `${recent} recent paystubs: good. One more makes it as accurate as it gets.`; }
+    else { status = 'plenty'; text = `✅ ${recent} recent paystubs: that's plenty. More won't change much.`; }
+    if (old.length) text += ` ${old.length === 1 ? '1 paystub is' : old.length + ' paystubs are'} old (before this year or over 6 months ago): remove ${old.length === 1 ? 'it' : 'them'} if your withholding changed since (new year, raise, new W-4).`;
+    return { recent, old, status, text };
+  }
+
   /** What's left of one shift after paycheck deductions (null if no rate yet). */
   function afterDeductions(shift, rate, throughPayroll) {
     if (rate === null || rate === undefined) return null;
@@ -436,7 +458,7 @@
   }
 
   const api = {
-    compareToSaved, banquetHome, fixSlipYear, jobSuggestions, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
+    compareToSaved, banquetHome, fixSlipYear, paystubAdvice, PAYSTUBS_IDEAL, jobSuggestions, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,

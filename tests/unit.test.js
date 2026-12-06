@@ -587,3 +587,17 @@ test('a misread year on a slip: never in the future, never years ago', () => {
   assert.equal(C.fixSlipYear('2025-06-01', T), '2025-06-01');   // last year: fine
   assert.equal(C.fixSlipYear('2029-02-29', '2026-03-10'), '2029-02-29'); // no such day lately: left for you to fix
 });
+
+test('paystub advice: 1 to start, 3 recent is ideal, old ones flagged', () => {
+  const T = '2026-12-06', st = (date) => ({ date, gross: 800, deductions: 110 });
+  assert.equal(C.paystubAdvice([], T).status, 'none');
+  assert.match(C.paystubAdvice([], T).text, /2–3 recent paystubs.*3 is ideal/);
+  assert.equal(C.paystubAdvice([st('2026-11-27')], T).status, 'start');
+  assert.equal(C.paystubAdvice([st('2026-11-27'), st('2026-11-13')], T).status, 'good');
+  const three = C.paystubAdvice([st('2026-11-27'), st('2026-11-13'), st('2026-10-30')], T);
+  assert.equal(three.status, 'plenty'); assert.equal(three.old.length, 0);
+  // last year's and 7-month-old stubs don't count as recent, and are flagged
+  const mixed = C.paystubAdvice([st('2026-11-27'), st('2025-12-19'), st('2026-04-10')], T);
+  assert.equal(mixed.recent, 1); assert.equal(mixed.old.length, 2); assert.match(mixed.text, /2 paystubs are old/);
+  assert.equal(C.paystubAdvice([{ gross: 800, deductions: 100 }], T).recent, 1); // no date: counted as recent
+});

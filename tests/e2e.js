@@ -234,9 +234,12 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('#estimate-details summary');
   assert.match(await page.textContent('#estimate-body'), /no tax on tips/);
   await page.screenshot({ path: path.join(OUT, '10a-tax-estimate.png'), fullPage: true });
+  assert.match(await page.textContent('#stub-advice'), /Add 2–3 recent paystubs/);
   await page.fill('#form-stub [name=gross]', '1000');
   await page.fill('#form-stub [name=deductions]', '150');
   await page.click('#form-stub button[type=submit]');
+  assert.match(await page.textContent('#toast'), /15\.0% taken out\. Add 2 more for the most accurate number/);
+  assert.match(await page.textContent('#stub-advice'), /1 recent paystub\. Good start: add 1–2 more/);
   assert.match(await page.textContent('#deduction-summary'), /15\.0%.*your paystubs/s);
   // switch to the estimate and back
   await page.click('[data-action=use-source][data-source=rules]');
