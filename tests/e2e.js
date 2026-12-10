@@ -124,6 +124,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.waitForSelector('[data-step="cash"]:not([hidden])');
   await page.click('#form-cash button[type=submit]');
   assert.match(await page.textContent('#cash-error'), /Enter 0/);
+  assert.equal(await page.isVisible('#cash-share-note'), false, 'the banquet cash note only shows for banquets');
   await page.screenshot({ path: path.join(OUT, '3-cash.png') });
   await page.fill('#form-cash [name=cashTips]', '20');
   await page.click('#form-cash button[type=submit]');
@@ -483,6 +484,9 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.screenshot({ path: path.join(OUT, '21-banquet-slip.png'), fullPage: true });
   await page.click('#form-slip button[type=submit]');
   assert.equal(await page.isVisible('[data-step="cash"]'), true, 'no overlap question for a banquet slip');
+  assert.match(await page.textContent('#cash-share-note'), /Banquet split 2 ways: enter only your portion of the cash/);
+  assert.equal(await page.isVisible('#cash-share-note'), true);
+  await page.screenshot({ path: path.join(OUT, '21a-banquet-cash.png') });
   await page.click('text=No extra cash ($0)');
   await page.click('#form-wage button[type=submit]');
   const rq = await page.textContent('#review');

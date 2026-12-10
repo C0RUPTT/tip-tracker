@@ -174,6 +174,12 @@
     if (step === 'cash') {
       fCash.cashTips.value = wiz.draft.cashTips != null ? wiz.draft.cashTips : '';
       $('#cash-error').textContent = '';
+      // banquet cash is NOT split by the app (only the slip's tips are): ask for your part only
+      const note = $('#cash-share-note'), n = wiz.draft.banquet ? C.shareOf(wiz.draft) : 1;
+      note.hidden = !wiz.draft.banquet;
+      note.innerHTML = wiz.draft.banquet ? (n > 1
+        ? `<b>Banquet split ${n} ways:</b> enter only <b>your portion</b> of the cash, not the total. The app doesn't divide cash.`
+        : '<b>Banquet:</b> enter only <b>your portion</b> of the cash, not the total.') : '';
       setTimeout(() => fCash.cashTips.focus(), 50);
     }
     if (step === 'source') renderJobPick('#source-jobs');
