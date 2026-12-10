@@ -116,7 +116,7 @@
       return { added, updated };
     },
     exportCSV(calc) {
-      const cols = ['date', 'jobName', 'position', 'timeIn', 'timeOut', 'hours', 'hoursWeek', 'breakMinutes', 'paidHours', 'overtimeHours', 'wage', 'payMultiplier', 'sales', 'chargeTips', 'tipShare', 'declaredTips', 'banquet', 'splitBetween', 'yourDeclaredTips', 'carryOver', 'cashTips', 'tipIn', 'takeHomeTips', 'wages', 'totalPay', 'effectiveHourly', 'note'];
+      const cols = ['date', 'jobName', 'position', 'timeIn', 'timeOut', 'hours', 'hoursWeek', 'breakMinutes', 'paidHours', 'overtimeHours', 'wage', 'payMultiplier', 'sales', 'chargeTips', 'tipShare', 'declaredTips', 'banquet', 'splitBetween', 'tipShareInCash', 'yourDeclaredTips', 'carryOver', 'cashTips', 'tipIn', 'takeHomeTips', 'wages', 'totalPay', 'effectiveHourly', 'note'];
       const esc = v => {
         if (v === null || v === undefined) return '';
         const s = String(v);
@@ -128,7 +128,7 @@
         const r = Object.assign({}, s, {
           jobName: this.job(s.jobId).name, position: s.job,
           hours: s.hours != null ? calc.round2(s.hours) : '', hoursWeek: s.hoursWeek != null ? calc.round2(s.hoursWeek) : '', paidHours: calc.round2(p.hours), overtimeHours: calc.round2(p.otHours), payMultiplier: p.multiplier,
-          banquet: s.banquet ? 'yes' : '', splitBetween: p.share > 1 ? p.share : '', yourDeclaredTips: p.declared,
+          banquet: s.banquet ? 'yes' : '', splitBetween: p.share > 1 ? p.share : '', tipShareInCash: s.tipShareCash ? 'yes' : '', yourDeclaredTips: p.declared,
           takeHomeTips: p.takeHomeTips, wages: p.wages, totalPay: p.total, effectiveHourly: p.effectiveHourly,
         });
         rows.push(cols.map(c => esc(r[c])).join(','));

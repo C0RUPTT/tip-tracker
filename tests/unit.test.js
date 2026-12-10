@@ -601,3 +601,22 @@ test('paystub advice: 1 to start, 3 recent is ideal, old ones flagged', () => {
   assert.equal(mixed.recent, 1); assert.equal(mixed.old.length, 2); assert.match(mixed.text, /2 paystubs are old/);
   assert.equal(C.paystubAdvice([{ gross: 800, deductions: 100 }], T).recent, 1); // no date: counted as recent
 });
+
+test('tip share paid in cash: not taken out of the card tips, and the cash typed is what you kept', () => {
+  // an all-cash banquet: the slip says Charge $0, Tipshare $33, Declared -$33; split 2 ways, $59 kept in cash
+  const cashParty = { banquet: true, shareCount: 2, hours: 0, chargeTips: 0, tipShare: 33, declaredTips: -33, cashTips: 59, tipShareCash: true };
+  let p = C.shiftPay(cashParty);
+  assert.equal(p.declared, 0);
+  assert.equal(p.tipShareCash, 16.5);
+  assert.equal(p.takeHomeTips, 59);
+  // without the box the same slip takes your $16.50 out of the cash
+  assert.equal(C.shiftPay(Object.assign({}, cashParty, { tipShareCash: false })).takeHomeTips, 42.5);
+  // some card tips too: you keep all of them (split), since the tip share came out of cash
+  p = C.shiftPay({ banquet: true, shareCount: 2, hours: 0, chargeTips: 40, tipShare: 33, declaredTips: 7, cashTips: 30, tipShareCash: true });
+  assert.equal(p.declared, 20);
+  assert.equal(p.takeHomeTips, 50);
+  // a regular shift; and a slip with no Charge Tips line: Declared + Tipshare
+  assert.equal(C.shiftPay({ hours: 5, chargeTips: 100, tipShare: 20, declaredTips: 80, tipShareCash: true }).declared, 100);
+  assert.equal(C.slipTips({ tipShare: 20, declaredTips: 80, tipShareCash: true }), 100);
+  assert.equal(C.slipTips({ tipShare: 20, declaredTips: 80 }), 80);
+});

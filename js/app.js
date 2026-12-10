@@ -175,11 +175,17 @@
       fCash.cashTips.value = wiz.draft.cashTips != null ? wiz.draft.cashTips : '';
       $('#cash-error').textContent = '';
       // banquet cash is NOT split by the app (only the slip's tips are): ask for your part only
-      const note = $('#cash-share-note'), n = wiz.draft.banquet ? C.shareOf(wiz.draft) : 1;
-      note.hidden = !wiz.draft.banquet;
-      note.innerHTML = wiz.draft.banquet ? (n > 1
+      const d = wiz.draft, note = $('#cash-share-note'), n = d.banquet ? C.shareOf(d) : 1;
+      const lines = [];
+      if (d.banquet) lines.push(n > 1
         ? `<b>Banquet split ${n} ways:</b> enter only <b>your portion</b> of the cash, not the total. The app doesn't divide cash.`
-        : '<b>Banquet:</b> enter only <b>your portion</b> of the cash, not the total.') : '';
+        : '<b>Banquet:</b> enter only <b>your portion</b> of the cash, not the total.');
+      if (d.tipShareCash) {
+        const yours = C.round2((C.num(d.tipShare) || 0) / n);
+        lines.push(`<b>Tip share paid in cash:</b> enter the cash you kept <b>after</b> paying your ${C.money(yours)} of tip share.`);
+      }
+      note.hidden = !lines.length;
+      note.innerHTML = lines.join('<br>');
       setTimeout(() => fCash.cashTips.focus(), 50);
     }
     if (step === 'source') renderJobPick('#source-jobs');
@@ -389,6 +395,7 @@
     refreshHoursHints();
     for (const k of MONEY_FIELDS) fSlip[k].value = d[k] != null ? Number(d[k]).toFixed(2) : '';
     fSlip.banquet.checked = !!d.banquet;
+    fSlip.tipShareCash.checked = !!d.tipShareCash;
     fSlip.shareCount.value = d.banquet ? String(C.shareOf(d)) : '';
     $('#share-wrap').hidden = !d.banquet;
     // Carry Over Tips is always $0.00 on his slips: only show the box if a slip says otherwise.
@@ -418,9 +425,14 @@
     else if (chk.status === 'mismatch') html = `⚠️ ${C.money(c)} − ${C.money(s || 0)} = ${C.money(chk.expected)}, but Declared Tips is ${C.money(d)}. Check these three numbers. Take-home uses Declared Tips.`;
     else html = 'Declared Tips fills itself in from Charge Tips − Tipshare.';
     const n = parseInt(fSlip.shareCount.value, 10);
-    if (fSlip.banquet.checked && n > 1 && (d || C.declaredFrom(c, s))) {
-      const total = d || C.declaredFrom(c, s);
-      html += `<br>🍽️ Banquet split ${n} ways: your part of Declared Tips is ${C.money(total)} ÷ ${n} = <b>${C.money(C.round2(total / n))}</b>.`;
+    const cashShare = fSlip.tipShareCash.checked;
+    const total = C.slipTips({ chargeTips: c, tipShare: s, declaredTips: d, tipShareCash: cashShare });
+    if (fSlip.banquet.checked && n > 1 && total) {
+      html += `<br>🍽️ Banquet split ${n} ways: your part of ${cashShare ? 'Charge Tips' : 'Declared Tips'} is ${C.money(total)} ÷ ${n} = <b>${C.money(C.round2(total / n))}</b>.`;
+    }
+    if (cashShare) {
+      const parts = fSlip.banquet.checked && n > 1 ? n : 1;
+      html += `<br>💵 Tip share paid in cash: the ${C.money(s || 0)} isn't taken out of the slip's tips${parts > 1 ? ` (your part of it: ${C.money(C.round2((s || 0) / parts))})` : ''}. Your tips from the slip: <b>${C.money(C.round2(total / parts))}</b>. Next, enter the cash you kept <b>after</b> paying the tip share.`;
     }
     const carry = C.num(fSlip.carryOver.value);
     if (carry) html += `<br>⚠️ Carry Over Tips is ${C.money(carry)} on this slip (it's normally $0.00). It's saved but not added to your take-home. Check that this number is right, and send this slip to get the math sorted out.`;
@@ -485,6 +497,7 @@
       if (wiz.editing && slip.date !== (Store.get(slip.id) || {}).date) slip.dateConfirmed = true; // you moved it yourself: leave it there
       delete slip.overlapIds;
     } else { delete slip.banquet; delete slip.shareCount; }
+    if (fSlip.tipShareCash.checked) slip.tipShareCash = true; else delete slip.tipShareCash;
     if (wiz.editing) {
       // a shift that shares time with another keeps giving up that time
       const partners = banquet ? [] : (slip.overlapIds || []).map(id => Store.get(id)).filter(Boolean);
@@ -567,8 +580,10 @@
       <div class="hero"><div class="big-num">${C.money(p.total)}</div><div>total pay · <b>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly) + ' an hour'}</b></div>
         ${a ? `<div class="kept-line">you keep about <b>${C.money(a.kept)}</b> after taxes</div>` : ''}</div>
       <table class="breakdown">
-        <tr><td>Declared Tips <small>(Charge ${C.money(C.num(s.chargeTips) || 0)} − Tipshare ${C.money(C.num(s.tipShare) || 0)}${p.share > 1 ? `, ${C.money(C.num(s.declaredTips))} split ${p.share} ways` : ''})</small></td><td>${C.money(p.declared)}</td></tr>
-        <tr><td>+ Cash tips</td><td>${C.money(p.cash)}</td></tr>
+        ${s.tipShareCash
+          ? `<tr><td>Charge Tips <small>(tip share ${C.money(C.num(s.tipShare) || 0)} paid in cash${p.share > 1 ? `, your part ${C.money(p.tipShareCash)}` : ''}, so not taken out${p.share > 1 ? `; ${C.money(C.slipTips(s))} split ${p.share} ways` : ''})</small></td><td>${C.money(p.declared)}</td></tr>`
+          : `<tr><td>Declared Tips <small>(Charge ${C.money(C.num(s.chargeTips) || 0)} − Tipshare ${C.money(C.num(s.tipShare) || 0)}${p.share > 1 ? `, ${C.money(C.num(s.declaredTips))} split ${p.share} ways` : ''})</small></td><td>${C.money(p.declared)}</td></tr>`}
+        <tr><td>+ Cash tips${s.tipShareCash ? ' <small>(kept, after paying the tip share)</small>' : ''}</td><td>${C.money(p.cash)}</td></tr>
         ${p.tipIn ? `<tr><td>+ Tip in</td><td>${C.money(p.tipIn)}</td></tr>` : ''}
         <tr class="sub"><td>= Take-home tips</td><td>${C.money(p.takeHomeTips)}</td></tr>
         <tr><td>+ Wages <small>(${wageText})</small></td><td>${C.money(p.wages)}</td></tr>
