@@ -169,11 +169,21 @@
   /** How many servers a banquet checkout's tips are split between (1 = not split). */
   const shareOf = s => { const n = Math.round(num(s.shareCount) || 1); return n > 1 ? n : 1; };
 
+  /**
+   * The slip's tips before any banquet split. Normally Declared Tips (Charge Tips − Tipshare).
+   * With shift.tipShareCash the tip share was paid out of cash tips instead (e.g. a party that paid
+   * cash), so it isn't taken out of the card tips: you get all of Charge Tips, and the cash you type
+   * is what you kept after paying the tip share.
+   */
+  function slipTips(shift) {
+    const printed = num(shift.declaredTips) !== null ? num(shift.declaredTips) : (declaredFrom(shift.chargeTips, shift.tipShare) || 0);
+    if (!shift.tipShareCash) return printed;
+    return num(shift.chargeTips) !== null ? num(shift.chargeTips) : round2(printed + (num(shift.tipShare) || 0));
+  }
+
   function shiftPay(shift) {
     const share = shareOf(shift);
-    const declared = (num(shift.declaredTips) !== null
-      ? num(shift.declaredTips)
-      : (declaredFrom(shift.chargeTips, shift.tipShare) || 0)) / share;
+    const declared = slipTips(shift) / share;
     const cash = num(shift.cashTips) || 0;
     const tipIn = num(shift.tipIn) || 0;
     const hours = paidHours(shift);
@@ -187,6 +197,7 @@
     return {
       declared: round2(declared),
       share,
+      tipShareCash: shift.tipShareCash ? round2((num(shift.tipShare) || 0) / share) : 0, // your part, paid from cash
       cash: round2(cash),
       tipIn: round2(tipIn),
       takeHomeTips,
@@ -458,7 +469,7 @@
   }
 
   const api = {
-    compareToSaved, banquetHome, fixSlipYear, paystubAdvice, PAYSTUBS_IDEAL, jobSuggestions, shareOf, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
+    compareToSaved, banquetHome, fixSlipYear, paystubAdvice, PAYSTUBS_IDEAL, jobSuggestions, shareOf, slipTips, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,

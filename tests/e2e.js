@@ -124,6 +124,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.waitForSelector('[data-step="cash"]:not([hidden])');
   await page.click('#form-cash button[type=submit]');
   assert.match(await page.textContent('#cash-error'), /Enter 0/);
+  assert.equal(await page.isVisible('#cash-share-note'), false, 'the banquet cash note only shows for banquets');
   await page.screenshot({ path: path.join(OUT, '3-cash.png') });
   await page.fill('#form-cash [name=cashTips]', '20');
   await page.click('#form-cash button[type=submit]');
@@ -483,6 +484,9 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.screenshot({ path: path.join(OUT, '21-banquet-slip.png'), fullPage: true });
   await page.click('#form-slip button[type=submit]');
   assert.equal(await page.isVisible('[data-step="cash"]'), true, 'no overlap question for a banquet slip');
+  assert.match(await page.textContent('#cash-share-note'), /Banquet split 2 ways: enter only your portion of the cash/);
+  assert.equal(await page.isVisible('#cash-share-note'), true);
+  await page.screenshot({ path: path.join(OUT, '21a-banquet-cash.png') });
   await page.click('text=No extra cash ($0)');
   await page.click('#form-wage button[type=submit]');
   const rq = await page.textContent('#review');
@@ -557,6 +561,41 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('#job-chips >> text=TP Server');
   assert.equal(await page.inputValue('#form-slip [name=job]'), 'TP Server');
   await page.click('[data-action=cancel]');
+
+  // ── a banquet the party paid in cash: the tip share was paid out of the cash, not taken out of card tips ──
+  await page.click('text=+ Add a shift');
+  await page.click('text=Type it in');
+  await page.fill('#form-slip [name=date]', '2026-12-06');
+  await page.fill('#form-slip [name=job]', 'TP Server');
+  await page.fill('#form-slip [name=timeIn]', '18:00');
+  await page.fill('#form-slip [name=timeOut]', '21:00');
+  await page.fill('#form-slip [name=chargeTips]', '0');
+  await page.fill('#form-slip [name=tipShare]', '33');
+  assert.equal(await v('declaredTips'), '-33.00');
+  await page.check('#form-slip [name=banquet]');
+  await page.check('#form-slip [name=tipShareCash]');
+  const tc = await page.textContent('#tip-check');
+  assert.match(tc, /Tip share paid in cash: the \$33\.00 isn't taken out of the slip's tips \(your part of it: \$16\.50\)\. Your tips from the slip: \$0\.00/);
+  await page.screenshot({ path: path.join(OUT, '25-tipshare-cash-slip.png'), fullPage: true });
+  await page.click('#form-slip button[type=submit]');
+  await page.waitForSelector('[data-step="cash"]:not([hidden])');
+  const cn = await page.textContent('#cash-share-note');
+  assert.match(cn, /Banquet split 2 ways/);
+  assert.match(cn, /Tip share paid in cash: enter the cash you kept after paying your \$16\.50 of tip share/);
+  await page.screenshot({ path: path.join(OUT, '26-tipshare-cash-cash.png') });
+  await page.fill('#form-cash [name=cashTips]', '59');
+  await page.click('#form-cash button[type=submit]');
+  await page.waitForSelector('[data-step="wage"]:not([hidden])');
+  await page.fill('#form-wage [name=wage]', '16.80');
+  await page.click('#form-wage button[type=submit]');
+  await page.waitForSelector('[data-step="review"]:not([hidden])');
+  const rc = await page.textContent('#review');
+  assert.match(rc, /tip share \$33\.00 paid in cash, your part \$16\.50, so not taken out/);
+  assert.match(rc, /Take-home tips\s*\$59\.00/, 'the -$33 Declared Tips is not taken out of the cash again');
+  await page.click('text=Save shift');
+  const saved = await page.evaluate(() => Store.all().find(s => s.date === '2026-12-06'));
+  assert.equal(saved.tipShareCash, true);
+  assert.equal(await page.evaluate(id => TipCalc.shiftPay(Store.get(id)).takeHomeTips, saved.id), 59);
 
   // ── offline: service worker ──
   await page.reload();
