@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.12.1';
+  const APP_VERSION = '1.12.2';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -79,51 +79,10 @@
     const wkEnd = C.addDays(wk, 6);
     $('#sum-week').innerHTML = sumCard('This week', C.summarize(all.filter(s => s.date >= wk && s.date <= wkEnd), r, isTaxed), `${prettyDate(wk)} – ${prettyDate(wkEnd)}`);
     $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], C.summarize(all.filter(s => s.date.startsWith(mo)), r, isTaxed));
-    renderPaychecks();
   }
 
-  // ── paychecks: each job's pay periods and paydays (job.pay, see payPeriodFor in calc.js) ──
+  // ── pay schedules: each job's pay periods and paydays (job.pay, see payPeriodFor in calc.js) ──
   const WEEKDAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  /** One paycheck as a single line (payday, job, what's on it + cash); tap it for the breakdown. */
-  function checkRow(job, p, paid) {
-    const list = Store.all().filter(s => s.jobId === job.id && s.date >= p.from && s.date <= p.to);
-    const t = C.summarize(list, rate(), isTaxed);
-    const working = today() <= p.to, payroll = job.payroll !== false;
-    if (!list.length && !working) return ''; // a finished period with nothing logged: nothing to show
-    const when = p.payday === today() ? 'Today' : prettyDate(p.payday);
-    const sub = [multiJob() ? esc(job.name) : '', `${prettyDate(p.from)} – ${prettyDate(p.to)}${working ? ' · so far' : ''}`].filter(Boolean).join(' · ');
-    const extra = !list.length ? 'no shifts yet'
-      : [payroll && t.onCheckKept !== null ? `≈ ${C.money(t.onCheckKept)} after taxes` : '', t.cash ? `+ ${C.money(t.cash)} cash` : ''].filter(Boolean).join('</small><small>');
-    return `<li><details class="check-line${paid ? ' paid' : ''}"><summary>
-        <span class="d"><b>${paid ? 'Paid ' : ''}${when}</b><small>${sub}</small></span>
-        <span class="m"><b>${C.money(t.onCheck)}</b><small>${extra}</small></span></summary>
-      ${list.length ? `<div class="check-more">
-        <div class="kv"><span>Wages <small>(${C.formatHoursLong(t.hours)}${t.otHours ? `, ${C.formatHM(t.otHours)} OT` : ''})</small></span><b>${C.money(t.wages)}</b></div>
-        <div class="kv"><span>Card tips${t.tipIn ? ' + tip in' : ''}</span><b>${C.money(C.round2(t.declared + t.tipIn))}</b></div>
-        <div class="kv total-line"><span>${payroll ? 'On the check, before taxes' : 'Paid to you (no taxes)'}</span><b>${C.money(t.onCheck)}</b></div>
-        ${payroll && t.onCheckKept !== null ? `<div class="kv kept"><span>After taxes ≈</span><b>${C.money(t.onCheckKept)}</b></div>` : ''}
-        <div class="kv"><span>Cash tips <small>(already in hand, not on the check)</small></span><b>${C.money(t.cash)}</b></div>
-      </div>` : ''}</details></li>`;
-  }
-  function renderPaychecks() {
-    const jobs = Store.jobs(), set = jobs.filter(j => C.payPeriodFor(today(), j.pay));
-    const unset = jobs.filter(j => !C.payPeriodFor(today(), j.pay) && j.payroll !== false);
-    const coming = [], paid = [];
-    for (const j of set) {
-      const pc = C.paychecksAround(today(), j.pay);
-      for (const p of pc.upcoming) coming.push({ j, p });
-      if (pc.last) paid.push({ j, p: pc.last });
-    }
-    const byDay = (a, b) => a.p.payday.localeCompare(b.p.payday) || a.j.name.localeCompare(b.j.name);
-    let html = '';
-    if (set.length) {
-      html = `<div class="card paycheck"><h3>💵 Paychecks <small>tap one for details</small></h3>
-        <ul class="check-list">${coming.sort(byDay).map(x => checkRow(x.j, x.p, false)).join('')}
-        ${paid.sort(byDay).reverse().map(x => checkRow(x.j, x.p, true)).join('')}</ul></div>`;
-    }
-    if (unset.length) html += `<p class="hint small paycheck-setup">📅 Tell the app when ${unset.map(j => esc(j.name)).join(' and ')} ${unset.length > 1 ? 'pay' : 'pays'} you to see what's on your next check. <a href="#" data-goto="settings">Set pay schedule</a></p>`;
-    $('#paychecks').innerHTML = html;
-  }
   function renderHome() {
     const all = Store.all();
     renderHomeTotals();

@@ -597,7 +597,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   assert.equal(saved.tipShareCash, true);
   assert.equal(await page.evaluate(id => TipCalc.shiftPay(Store.get(id)).takeHomeTips, saved.id), 59);
 
-  // ── pay schedules: each job's next paycheck, and paychecks + cash on the week/month cards ──
+  // ── pay schedules (payday on each shift), and paychecks + cash on the week/month cards ──
   await page.evaluate(() => {
     Store.eraseAll();
     const j = Store.jobs()[0].id;
@@ -627,16 +627,8 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
     return { cur, prev, today: t };
   }, [spag, quantum]);
   await page.click('.tabbar >> text=Home');
-  const pc = (await page.textContent('#paychecks')).replace(/\s+/g, ' ');
-  assert.equal(await page.locator('#paychecks .paycheck').count(), 1, 'one card for every job');
-  const lines = await page.$$eval('#paychecks .check-line summary', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim()));
-  // SPAG's current period: $84 wages + $100 card tips + $10 tip in on the check, $40 cash on top
-  assert.ok(lines.some(l => /^Thu \d+\/\d+\s*SPAG · Mon \d+\/\d+ – Sun \d+\/\d+ · so far \$194\.00\s*≈ \$\d+\.\d\d after taxes\s*\+ \$40\.00 cash$/.test(l)), lines.join('\n'));
-  assert.ok(lines.some(l => /Quantum · .* \$36\.00\s*≈/.test(l)), lines.join('\n'));
-  assert.ok(lines.some(l => /^Paid .*SPAG.*\$117\.20/.test(l)), lines.join('\n'));
-  assert.ok(!lines.some(l => /no shifts logged|^Paid .*Quantum/.test(l)), 'a finished period with no shifts is left out');
-  await page.click('#paychecks .check-line:not(.paid) summary >> nth=0');
   const wkCard = (await page.textContent('#sum-week')).replace(/\s+/g, ' ');
+  assert.equal(await page.locator('#paychecks').count(), 0, 'no paychecks card on Home');
   if (per.cur.from <= per.today) assert.match(wkCard, /\$230\.00\s*on paychecks \+ \$40\.00 cash Total\s*\$270\.00/);
   await page.screenshot({ path: path.join(OUT, '28-home-paychecks.png'), fullPage: true });
   // the shift's payday is on its detail
@@ -644,10 +636,6 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click(`#recent .shift-row[data-id="${prevId}"]`);
   assert.match((await page.textContent('#detail-body')).replace(/\s+/g, ' '), new RegExp('Payday\\s*Thu \\d+/\\d+ \\(pay period Mon \\d+/\\d+ – Sun \\d+/\\d+\\)'));
   await page.keyboard.press('Escape');
-  // a job without a schedule asks for one
-  await page.evaluate(id => Store.upsertJob({ id, pay: null }), quantum);
-  await page.evaluate(() => TipApp.show('home'));
-  assert.match(await page.textContent('#paychecks'), /Tell the app when Quantum pays you/);
 
   // ── offline: service worker ──
   await page.reload();
