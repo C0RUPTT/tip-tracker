@@ -597,6 +597,56 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   assert.equal(saved.tipShareCash, true);
   assert.equal(await page.evaluate(id => TipCalc.shiftPay(Store.get(id)).takeHomeTips, saved.id), 59);
 
+  // ── pay schedules: each job's next paycheck, and paychecks + cash on the week/month cards ──
+  await page.evaluate(() => {
+    Store.eraseAll();
+    const j = Store.jobs()[0].id;
+    Store.upsertJob({ id: j, name: 'SPAG', wage: 16.8 });
+    Store.upsertJob({ name: 'Quantum', wage: 18, payroll: true });
+    Store.setSetting('weekStartDay', 1);
+  });
+  await page.click('.tabbar >> text=Settings');
+  const spag = await page.evaluate(() => Store.jobs()[0].id), quantum = await page.evaluate(() => Store.jobs()[1].id);
+  await page.selectOption(`[data-job="${spag}"][data-pay=freq]`, 'weekly');
+  await page.selectOption(`[data-job="${spag}"][data-pay=startDay]`, '1');
+  await page.selectOption(`[data-job="${spag}"][data-pay=payDay]`, '4');
+  assert.deepEqual(await page.evaluate(id => Store.job(id).pay, spag), { freq: 'weekly', startDay: 1, payDay: 4 });
+  assert.match(await page.textContent('#job-list'), /Example: shifts from Mon \d+\/\d+ – Sun \d+\/\d+ are paid on Thu/);
+  await page.selectOption(`[data-job="${quantum}"][data-pay=freq]`, 'biweekly');
+  await page.fill(`[data-job="${quantum}"][data-pay=anchor]`, '2026-11-22');
+  await page.dispatchEvent(`[data-job="${quantum}"][data-pay=anchor]`, 'change');
+  assert.equal(await page.evaluate(id => Store.job(id).pay.anchor, quantum), '2026-11-22');
+  await page.screenshot({ path: path.join(OUT, '27-pay-schedule.png'), fullPage: true });
+  // a shift in SPAG's current pay period, one in the period before, one at Quantum
+  const per = await page.evaluate(([a, b]) => {
+    const t = TipCalc.toISODate(new Date()), cur = TipCalc.payPeriodFor(t, Store.job(a).pay);
+    const prev = TipCalc.payPeriodFor(TipCalc.addDays(cur.from, -1), Store.job(a).pay);
+    Store.upsert({ jobId: a, date: cur.from, hours: 5, wage: 16.8, declaredTips: 100, cashTips: 40, tipIn: 10 });
+    Store.upsert({ jobId: a, date: prev.to, hours: 4, wage: 16.8, declaredTips: 50, cashTips: 20 });
+    Store.upsert({ jobId: b, date: t, hours: 2, wage: 18, declaredTips: 0, cashTips: 0 });
+    return { cur, prev, today: t };
+  }, [spag, quantum]);
+  await page.click('.tabbar >> text=Home');
+  const pc = (await page.textContent('#paychecks')).replace(/\s+/g, ' ');
+  assert.match(pc, /SPAG paid every week/);
+  assert.match(pc, /Quantum paid every 2 weeks/);
+  // current SPAG period: $84 wages + $100 card tips + $10 tip in on the check, $40 cash on top
+  assert.match(pc, /Next check · Thu[\s\S]*\$194\.00 on the check, before taxes[\s\S]*\+ Cash tips \(already in hand\)\s*\$40\.00/);
+  assert.match(pc, /Quantum[\s\S]*\$36\.00 on the check/);
+  assert.equal(await page.locator('#paychecks .paycheck').count(), 2);
+  const wkCard = (await page.textContent('#sum-week')).replace(/\s+/g, ' ');
+  if (per.cur.from <= per.today) assert.match(wkCard, /\$230\.00\s*on paychecks \+ \$40\.00 cash Total\s*\$270\.00/);
+  await page.screenshot({ path: path.join(OUT, '28-home-paychecks.png'), fullPage: true });
+  // the shift's payday is on its detail
+  const prevId = await page.evaluate(([a, d]) => Store.all().find(s => s.jobId === a && s.date === d).id, [spag, per.prev.to]);
+  await page.click(`#recent .shift-row[data-id="${prevId}"]`);
+  assert.match((await page.textContent('#detail-body')).replace(/\s+/g, ' '), new RegExp('Payday\\s*Thu \\d+/\\d+ \\(pay period Mon \\d+/\\d+ – Sun \\d+/\\d+\\)'));
+  await page.keyboard.press('Escape');
+  // a job without a schedule asks for one
+  await page.evaluate(id => Store.upsertJob({ id, pay: null }), quantum);
+  await page.evaluate(() => TipApp.show('home'));
+  assert.match(await page.textContent('#paychecks'), /Tell the app when Quantum pays you/);
+
   // ── offline: service worker ──
   await page.reload();
   await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 });

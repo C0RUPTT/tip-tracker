@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.10.0';
+  const APP_VERSION = '1.12.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -56,9 +56,12 @@
   }
 
   // ── home ────────────────────────────────────────────────────────────────
-  function sumCard(title, s) {
-    return `<h3>${title}</h3><div class="big-num">${C.money(s.total)}</div>
-      <div class="kv"><span>Tips</span><b>${C.money(s.tips)}</b></div>
+  /** A week or month on Home: what the paychecks pay, then the cash you already have, so neither is inflated. */
+  function sumCard(title, s, sub) {
+    return `<h3>${title}${sub ? ` <small>${sub}</small>` : ''}</h3>
+      <div class="big-num">${C.money(s.onCheck)}</div><div class="small muted">on paychecks</div>
+      <div class="plus-cash">+ ${C.money(s.cash)} <span>cash</span></div>
+      <div class="kv total-line"><span>Total</span><b>${C.money(s.total)}</b></div>
       <div class="kv"><span>Hours</span><b>${s.hours ? C.formatHoursLong(s.hours) : '0'}</b></div>
       <div class="kv"><span>Per hour</span><b>${s.effectiveHourly === null ? '—' : C.money(s.effectiveHourly)}</b></div>
       ${s.kept !== null ? `<div class="kv kept"><span>You keep ≈</span><b>${C.money(s.kept)}</b></div>` : ''}`;
@@ -72,15 +75,46 @@
     </button></li>`;
   }
   function renderHomeTotals() {
-    const all = Store.all(), wk = C.weekStart(today()), mo = today().slice(0, 7), r = rate();
-    const wkEnd = C.toISODate(new Date(C.parseISODate(wk).getTime() + 6.5 * 864e5));
-    $('#sum-week').innerHTML = sumCard('This week', C.summarize(all.filter(s => s.date >= wk && s.date <= wkEnd), r, isTaxed));
+    const all = Store.all(), wk = C.weekStart(today(), weekStartDay()), mo = today().slice(0, 7), r = rate();
+    const wkEnd = C.addDays(wk, 6);
+    $('#sum-week').innerHTML = sumCard('This week', C.summarize(all.filter(s => s.date >= wk && s.date <= wkEnd), r, isTaxed), `${prettyDate(wk)} – ${prettyDate(wkEnd)}`);
     $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], C.summarize(all.filter(s => s.date.startsWith(mo)), r, isTaxed));
+    renderPaychecks();
+  }
+
+  // ── paychecks: each job's pay periods and paydays (job.pay, see payPeriodFor in calc.js) ──
+  const PAY_FREQ_TEXT = { weekly: 'every week', biweekly: 'every 2 weeks', semimonthly: 'twice a month', monthly: 'once a month' };
+  const WEEKDAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  function checkBlock(job, p, label) {
+    const r = rate(), list = Store.all().filter(s => s.jobId === job.id && s.date >= p.from && s.date <= p.to);
+    const t = C.summarize(list, r, isTaxed);
+    const working = today() <= p.to, payroll = job.payroll !== false;
+    const head = `<div class="check-head">${label ? `<b>${label} · ${prettyDate(p.payday)}${p.payday === today() ? ' (today)' : ''}</b>` : ''}
+      <small>for shifts ${prettyDate(p.from)} – ${prettyDate(p.to)}${working ? ' · so far' : ''}</small></div>`;
+    if (!list.length) return head + `<p class="small muted">No shifts logged in this pay period${working ? ' yet' : ''}.</p>`;
+    return head + `<div class="check-amt"><span class="big-num">${C.money(t.onCheck)}</span>
+        <span class="small muted">${payroll ? 'on the check, before taxes' : 'paid to you (no taxes taken out)'}</span></div>
+      ${payroll && t.onCheckKept !== null ? `<div class="kv kept"><span>After taxes ≈</span><b>${C.money(t.onCheckKept)}</b></div>` : ''}
+      <div class="kv"><span>Wages${t.otHours ? ` (${C.formatHM(t.otHours)} OT)` : ''}</span><b>${C.money(t.wages)}</b></div>
+      <div class="kv"><span>Card tips${t.tipIn ? ' + tip in' : ''}</span><b>${C.money(C.round2(t.declared + t.tipIn))}</b></div>
+      <div class="kv"><span>Hours</span><b>${C.formatHoursLong(t.hours) || '0'}</b></div>
+      <div class="kv cash"><span>+ Cash tips (already in hand)</span><b>${C.money(t.cash)}</b></div>`;
+  }
+  function renderPaychecks() {
+    const jobs = Store.jobs(), set = jobs.filter(j => C.payPeriodFor(today(), j.pay));
+    const unset = jobs.filter(j => !C.payPeriodFor(today(), j.pay) && j.payroll !== false);
+    let html = set.map(j => {
+      const pc = C.paychecksAround(today(), j.pay);
+      return `<div class="card paycheck"><h3>💵 ${esc(j.name)} <small>paid ${PAY_FREQ_TEXT[j.pay.freq]}</small></h3>
+        ${pc.upcoming.map((p, i) => checkBlock(j, p, i === 0 ? 'Next check' : 'Then')).join('<hr>')}
+        ${pc.last ? `<details class="last-check"><summary>Last check · ${prettyDate(pc.last.payday)}</summary>${checkBlock(j, pc.last, '')}</details>` : ''}
+      </div>`;
+    }).join('');
+    if (unset.length) html += `<p class="hint small paycheck-setup">📅 Tell the app when ${unset.map(j => esc(j.name)).join(' and ')} ${unset.length > 1 ? 'pay' : 'pays'} you to see what's on your next check. <a href="#" data-goto="settings">Set pay schedule</a></p>`;
+    $('#paychecks').innerHTML = html;
   }
   function renderHome() {
     const all = Store.all();
-    const wk = C.weekStart(today());
-    const mo = today().slice(0, 7);
     renderHomeTotals();
     renderPaySettings();
     $('#recent').innerHTML = all.length ? all.slice(0, 7).map(shiftRow).join('') : '<li class="empty">No shifts yet. Tap “Add a shift” after work.</li>';
@@ -599,6 +633,7 @@
       ${flags.map(f => `<p class="notice warn">⚠️ ${esc(f)}</p>`).join('')}
       <div class="kv"><span>Date</span><b>${prettyDate(s.date, true)}</b></div>
       <div class="kv"><span>Job</span><b>${esc(job.name)}</b></div>
+      ${(pp => pp ? `<div class="kv"><span>Payday</span><b>${prettyDate(pp.payday)} <small>(pay period ${prettyDate(pp.from)} – ${prettyDate(pp.to)})</small></b></div>` : '')(C.payPeriodFor(s.date, job.pay))}
       ${s.job ? `<div class="kv"><span>Position</span><b>${esc(s.job)}</b></div>` : ''}
       ${s.timeIn || s.timeOut ? `<div class="kv"><span>Time</span><b>${prettyTime(s.timeIn)} – ${prettyTime(s.timeOut)}</b></div>` : ''}
       ${s.banquet ? `<p class="notice">🍽️ Banquet checkout: tips only${p.share > 1 ? `, your part of a ${p.share}-way split` : ''}. Its ${C.formatHM(C.slipHoursOf(s) || 0)} isn't counted, since you were on your own clock then. ${p.share > 1 ? 'Payroll may round your half a cent differently.' : ''}</p>` : ''}
@@ -862,7 +897,7 @@
 
   function statsRange() {
     const a = C.parseISODate(stats.anchor), y = a.getFullYear(), m = a.getMonth();
-    if (stats.period === 'week') { const f = C.weekStart(stats.anchor), t = addDays(f, 6); return { from: f, to: t, label: `${nice(f)} – ${nice(t)}, ${C.parseISODate(t).getFullYear()}` }; }
+    if (stats.period === 'week') { const f = C.weekStart(stats.anchor, weekStartDay()), t = addDays(f, 6); return { from: f, to: t, label: `${nice(f)} – ${nice(t)}, ${C.parseISODate(t).getFullYear()}` }; }
     if (stats.period === 'month') return { from: C.toISODate(new Date(y, m, 1)), to: C.toISODate(new Date(y, m + 1, 0)), label: MONTHS[m] + ' ' + y };
     if (stats.period === 'year') return { from: y + '-01-01', to: y + '-12-31', label: String(y) };
     const to = stats.to || today(), from = stats.from || addDays(to, -29);
@@ -880,10 +915,10 @@
       return { title: 'Total pay each day', sub: 'Wages + tips', unit: 'day', buckets };
     }
     if (stats.period === 'month' || (stats.period === 'custom' && days <= 120)) {
-      for (let w = C.weekStart(range.from); w <= range.to; w = addDays(w, 7)) {
-        buckets.push({ label: md(w), sub: '', long: nice(w), shifts: list.filter(s => C.weekStart(s.date) === w) });
+      for (let w = C.weekStart(range.from, weekStartDay()); w <= range.to; w = addDays(w, 7)) {
+        buckets.push({ label: md(w), sub: '', long: nice(w), shifts: list.filter(s => C.weekStart(s.date, weekStartDay()) === w) });
       }
-      return { title: 'Total pay each week', sub: 'Wages + tips, weeks starting Monday', unit: 'week', buckets };
+      return { title: 'Total pay each week', sub: 'Wages + tips, weeks starting ' + WEEKDAY_LONG[weekStartDay()], unit: 'week', buckets };
     }
     const start = C.parseISODate(range.from);
     for (let d = new Date(start.getFullYear(), start.getMonth(), 1); C.toISODate(d) <= range.to; d.setMonth(d.getMonth() + 1)) {
@@ -912,6 +947,8 @@
     const row = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${v}</b></div>`;
     $('#totals').innerHTML = !list.length ? '<p class="hint">No shifts in this period.</p>' : `
       <h3>Totals</h3><div class="big-num">${C.money(t.total)}</div><p class="hint small">total pay (wages + tips) from ${t.count} ${t.count === 1 ? 'shift' : 'shifts'}</p>
+      ${row('On paychecks <small>(wages + Declared Tips' + (t.tipIn ? ' + tip in' : '') + ')</small>', C.money(t.onCheck))}
+      ${row('+ Cash tips <small>(already in hand)</small>', C.money(t.cash))}
       ${row('You keep after taxes ≈', C.money(t.kept), 'kept')}
       ${row('Pay per hour', t.effectiveHourly === null ? '—' : C.money(t.effectiveHourly))}
       ${row('Hours worked', C.formatHoursLong(t.hours))}
@@ -955,10 +992,54 @@
         <div class="row"><label>Job name <input type="text" data-job="${esc(j.id)}" data-field="name" value="${esc(j.name)}"></label>
           <label>Wage <span class="money-box">$<input type="text" inputmode="decimal" data-job="${esc(j.id)}" data-field="wage" value="${wageText(j.wage)}" placeholder="16.80"></span></label></div>
         <label class="check-row"><input type="checkbox" data-job="${esc(j.id)}" data-field="payroll" ${j.payroll !== false ? 'checked' : ''}> Paid through payroll (taxes taken out)</label>
+        ${payScheduleHTML(j)}
         <div class="job-foot"><span>${n} ${n === 1 ? 'shift' : 'shifts'}</span>${jobs.length > 1 && n === 0 ? `<button data-action="del-job" data-jobid="${esc(j.id)}">Remove</button>` : ''}</div>
       </li>`;
     }).join('');
   }
+
+  /** The "when do you get paid" part of a job in Settings. Fields carry data-pay="<key>". */
+  function payScheduleHTML(j) {
+    const pay = j.pay || {}, id = esc(j.id), f = pay.freq || '';
+    const opt = (v, text, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${text}</option>`;
+    const days = cur => WEEKDAY_LONG.map((d, i) => opt(i, d, cur)).join('');
+    let html = `<div class="pay-schedule"><label>When do you get paid?
+      <select data-job="${id}" data-pay="freq">${opt('', 'Not set', f)}${opt('weekly', 'Every week', f)}${opt('biweekly', 'Every 2 weeks', f)}${opt('semimonthly', 'Twice a month (1st–15th, 16th–end)', f)}${opt('monthly', 'Once a month', f)}</select></label>`;
+    if (f === 'weekly') html += `<label>Pay period starts on <select data-job="${id}" data-pay="startDay">${days(pay.startDay == null ? weekStartDay() : pay.startDay)}</select></label>`;
+    if (f === 'biweekly') html += `<label>The first day of any one pay period <small>(look at a paystub's period start)</small>
+      <input type="date" data-job="${id}" data-pay="anchor" value="${esc(pay.anchor || '')}"></label>`;
+    if (f === 'weekly' || f === 'biweekly') {
+      html += `<label>Payday</label><div class="inline"><select data-job="${id}" data-pay="payDay" aria-label="Payday">${days(pay.payDay == null ? 5 : pay.payDay)}</select>
+        <select data-job="${id}" data-pay="payLagWeeks" aria-label="Which one">${opt(0, 'right after the period ends', pay.payLagWeeks || 0)}${opt(1, 'a week after that', pay.payLagWeeks || 0)}</select></div>`;
+    }
+    if (f === 'semimonthly' || f === 'monthly') html += `<label>Days from the end of the pay period to payday <small>(0 = paid on its last day)</small>
+      <input type="text" inputmode="numeric" data-job="${id}" data-pay="payDelay" value="${pay.payDelay == null ? '' : esc(pay.payDelay)}" placeholder="5"></label>`;
+    const last = C.payPeriodFor(today(), pay), prev = last && C.payPeriodFor(C.addDays(last.from, -1), pay);
+    if (prev) html += `<p class="hint small example">Example: shifts from <b>${prettyDate(prev.from)} – ${prettyDate(prev.to)}</b> are paid on <b>${prettyDate(prev.payday)}</b>.</p>`;
+    else if (f === 'biweekly') html += `<p class="hint small example">Pick the first day of a pay period to finish.</p>`;
+    return html + '</div>';
+  }
+  document.addEventListener('change', e => {
+    const el = e.target, id = el.dataset && el.dataset.job, key = el.dataset && el.dataset.pay;
+    if (!id || !key) return;
+    const job = Store.job(id), pay = Object.assign({}, job.pay || {});
+    let v = el.value;
+    if (key === 'freq') {
+      if (!v) { Store.upsertJob({ id, pay: null }); renderJobs(); return toast(`${job.name}: pay schedule cleared`); }
+      if (v === 'weekly' && pay.startDay == null) pay.startDay = weekStartDay();
+      if ((v === 'weekly' || v === 'biweekly') && pay.payDay == null) pay.payDay = 5;
+      if ((v === 'semimonthly' || v === 'monthly') && pay.payDelay == null) pay.payDelay = 5;
+    } else if (key === 'payDelay') {
+      const n = C.num(v);
+      if (n === null || n < 0 || n > 31) { toast('Enter a number of days from 0 to 31'); el.value = pay.payDelay == null ? '' : pay.payDelay; return; }
+      v = Math.round(n);
+    } else if (key !== 'anchor') v = Number(v);
+    pay[key] = v;
+    Store.upsertJob({ id, pay });
+    renderJobs();
+    const p = C.payPeriodFor(today(), pay);
+    toast(p ? `${job.name}: next payday ${prettyDate(C.paychecksAround(today(), pay).upcoming[0].payday)}` : `${job.name}: pay schedule saved`);
+  });
 
   function renderDeductions() {
     const st = Store.settings();

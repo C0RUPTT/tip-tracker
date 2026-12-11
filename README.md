@@ -6,6 +6,7 @@ A restaurant tip and pay tracker for iPhone, added to the home screen from Safar
 - **Photo reading:** Tesseract.js runs on the phone and is bundled in `vendor/tesseract`. It's free, works offline and never sends the photo anywhere.
 - **Slip parsing:** done in `js/parser.js`. To support a different layout or fix a label OCR keeps misreading, add a regex to `SLIP_FIELDS`.
 - **Jobs:** each job has its own wage and a "paid through payroll" switch (off = no taxes taken out, e.g. babysitting). Shifts can have an unpaid break, overtime (1.5x / 2x) and "tip in".
+- **Paychecks:** each job can have a pay schedule (Settings → Jobs → "When do you get paid?"): every week, every 2 weeks, twice a month or once a month, and which day is payday (`payPeriodFor`, `paychecksAround` in `js/calc.js`). Home then shows each job's next check: the shifts it covers, what's on the check (wages + Declared Tips + tip in, before and after taxes), and the cash tips you already have, kept separate. The week and month cards show the same split: paychecks + cash = total. "This week" and the Stats week follow the workweek start day.
 - **Stats tab:** totals for a week, month, year or custom range, filterable by job, plus simple charts for that period.
 - **Several slips at once:** pick several photos; they're read in order in the background and reviewed one by one.
 - **Doubles (lunch + dinner):** a checkout sheet with a block for each shift becomes one shift per block (`parseShifts` in `js/parser.js`); a "total" block that just adds them up is ignored.

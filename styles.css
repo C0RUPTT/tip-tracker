@@ -245,3 +245,24 @@ label.inline-money > .money-box input { width: 110px; }
 .chip-bar button { flex: none; border: 1px solid var(--accent); background: var(--accent-soft); color: var(--text); border-radius: 18px;
   padding: 8px 14px; font: inherit; font-size: 16px; font-weight: 600; white-space: nowrap; }
 .chip-bar button small { font-weight: 400; opacity: .7; margin-left: 4px; }
+
+/* paychecks + "on paychecks + cash" week/month cards */
+.muted { color: var(--muted); }
+.plus-cash { font-size: 17px; font-weight: 600; margin: 2px 0 4px; }
+.plus-cash span { color: var(--muted); font-weight: normal; font-size: 14px; }
+.kv.total-line { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+.kv.total-line b { font-size: 16px; }
+.card.paycheck { margin-top: 12px; }
+.card.paycheck h3 small { margin-left: 4px; }
+.check-head { display: flex; flex-direction: column; margin: 6px 0 4px; }
+.check-amt { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.card.paycheck hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.last-check { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.last-check summary { color: var(--muted); font-size: 14px; cursor: pointer; }
+.paycheck-setup { margin-top: 12px; }
+.pay-schedule { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.pay-schedule label { display: grid; gap: 4px; }
+.pay-schedule .example { margin: 0; }
+.pay-schedule select { width: 100%; min-height: 44px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); padding: 6px 10px; }
+.pay-schedule .inline { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.pay-schedule .inline select { flex: 1; }
