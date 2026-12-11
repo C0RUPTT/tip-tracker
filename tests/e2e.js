@@ -628,12 +628,14 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   }, [spag, quantum]);
   await page.click('.tabbar >> text=Home');
   const pc = (await page.textContent('#paychecks')).replace(/\s+/g, ' ');
-  assert.match(pc, /SPAG paid every week/);
-  assert.match(pc, /Quantum paid every 2 weeks/);
-  // current SPAG period: $84 wages + $100 card tips + $10 tip in on the check, $40 cash on top
-  assert.match(pc, /Next check · Thu[\s\S]*\$194\.00 on the check, before taxes[\s\S]*\+ Cash tips \(already in hand\)\s*\$40\.00/);
-  assert.match(pc, /Quantum[\s\S]*\$36\.00 on the check/);
-  assert.equal(await page.locator('#paychecks .paycheck').count(), 2);
+  assert.equal(await page.locator('#paychecks .paycheck').count(), 1, 'one card for every job');
+  const lines = await page.$$eval('#paychecks .check-line summary', els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim()));
+  // SPAG's current period: $84 wages + $100 card tips + $10 tip in on the check, $40 cash on top
+  assert.ok(lines.some(l => /^Thu \d+\/\d+\s*SPAG · Mon \d+\/\d+ – Sun \d+\/\d+ · so far \$194\.00\s*≈ \$\d+\.\d\d after taxes\s*\+ \$40\.00 cash$/.test(l)), lines.join('\n'));
+  assert.ok(lines.some(l => /Quantum · .* \$36\.00\s*≈/.test(l)), lines.join('\n'));
+  assert.ok(lines.some(l => /^Paid .*SPAG.*\$117\.20/.test(l)), lines.join('\n'));
+  assert.ok(!lines.some(l => /no shifts logged|^Paid .*Quantum/.test(l)), 'a finished period with no shifts is left out');
+  await page.click('#paychecks .check-line:not(.paid) summary >> nth=0');
   const wkCard = (await page.textContent('#sum-week')).replace(/\s+/g, ' ');
   if (per.cur.from <= per.today) assert.match(wkCard, /\$230\.00\s*on paychecks \+ \$40\.00 cash Total\s*\$270\.00/);
   await page.screenshot({ path: path.join(OUT, '28-home-paychecks.png'), fullPage: true });
