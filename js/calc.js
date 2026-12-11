@@ -10,6 +10,7 @@
  *                     only part of a shift. See overtimeFor(). Shifts saved before v1.4 may carry a
  *                     whole-shift payMultiplier instead; that still applies to the regular hours.
  *   Total pay       = wages + take-home tips
+ *   On the paycheck = wages + Declared Tips + Tip in   (cash tips are already in your pocket)
  *   Effective $/hr  = total pay / hours
  *
  * Paycheck deductions (optional, from the user's own paystubs):
@@ -245,6 +246,74 @@
     return toISODate(d);
   }
 
+  /** iso + n days, as ISO (local dates, so daylight saving can't shift it). */
+  function addDays(iso, n) {
+    const d = parseISODate(iso);
+    d.setDate(d.getDate() + n);
+    return toISODate(d);
+  }
+  /** Whole days from a to b (b - a). */
+  function daysBetween(a, b) {
+    const x = parseISODate(a), y = parseISODate(b);
+    return Math.round((Date.UTC(y.getFullYear(), y.getMonth(), y.getDate()) - Date.UTC(x.getFullYear(), x.getMonth(), x.getDate())) / 864e5);
+  }
+
+  /**
+   * A job's pay schedule (job.pay), and which pay period a day falls in.
+   *   freq 'weekly'       periods of 7 days starting on startDay (0 = Sun ... 6 = Sat)
+   *        'biweekly'     periods of 14 days; anchor = the first day of any one period
+   *        'semimonthly'  1st–15th and 16th–end of the month
+   *        'monthly'      the calendar month
+   *   Payday, weekly / biweekly: the first payDay weekday after the period ends, plus payLagWeeks weeks
+   *     (e.g. worked Mon 11/23 – Sun 11/29, paid the Thursday after: Thu 12/3).
+   *   Payday, semimonthly / monthly: payDelay days after the period ends (0 = the last day).
+   * Returns { from, to, payday } or null if the schedule isn't set up.
+   */
+  const PAY_FREQS = ['weekly', 'biweekly', 'semimonthly', 'monthly'];
+  function payPeriodFor(iso, pay) {
+    if (!pay || !PAY_FREQS.includes(pay.freq) || !iso) return null;
+    let from, to;
+    if (pay.freq === 'weekly') {
+      from = weekStart(iso, pay.startDay == null ? 1 : pay.startDay); to = addDays(from, 6);
+    } else if (pay.freq === 'biweekly') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(pay.anchor || '')) return null;
+      const off = ((daysBetween(pay.anchor, iso) % 14) + 14) % 14;
+      from = addDays(iso, -off); to = addDays(from, 13);
+    } else {
+      const d = parseISODate(iso), y = d.getFullYear(), m = d.getMonth();
+      const last = toISODate(new Date(y, m + 1, 0)), first = toISODate(new Date(y, m, 1));
+      if (pay.freq === 'monthly') { from = first; to = last; }
+      else if (d.getDate() <= 15) { from = first; to = toISODate(new Date(y, m, 15)); }
+      else { from = toISODate(new Date(y, m, 16)); to = last; }
+    }
+    let payday;
+    if (pay.freq === 'weekly' || pay.freq === 'biweekly') {
+      const want = pay.payDay == null ? 5 : Number(pay.payDay);
+      const dow = parseISODate(to).getDay();
+      payday = addDays(to, ((want - dow + 7) % 7 || 7) + 7 * (Math.max(0, Number(pay.payLagWeeks) || 0)));
+    } else {
+      payday = addDays(to, Math.max(0, Math.round(num(pay.payDelay) || 0)));
+    }
+    return { from, to, payday };
+  }
+
+  /**
+   * The paychecks to show on Home for one job: every period whose payday is today or later
+   * (the one being worked now included), oldest first, plus the last one already paid.
+   * Returns { upcoming: [periods], last: period | null } or null without a schedule.
+   */
+  function paychecksAround(todayISO, pay) {
+    let p = payPeriodFor(todayISO, pay);
+    if (!p) return null;
+    const upcoming = [p];
+    for (let i = 0; i < 8; i++) {
+      p = payPeriodFor(addDays(p.from, -1), pay);
+      if (p.payday < todayISO) return { upcoming: upcoming.reverse(), last: p };
+      upcoming.push(p);
+    }
+    return { upcoming: upcoming.reverse(), last: null };
+  }
+
   /** Share of gross pay taken out, from the paystubs entered (null if none). */
   function deductionRate(paystubs) {
     let gross = 0, ded = 0;
@@ -304,14 +373,15 @@
    * `isTaxed(shift)` (optional) says whether a shift's job goes through payroll.
    */
   function summarize(shifts, rate, isTaxed) {
-    const t = { total: 0, hours: 0, otHours: 0, tips: 0, wages: 0, kept: 0, chargeTips: 0, tipShare: 0, declared: 0, cash: 0, tipIn: 0, sales: 0 };
+    const t = { total: 0, hours: 0, otHours: 0, tips: 0, wages: 0, kept: 0, onCheck: 0, deductions: 0, chargeTips: 0, tipShare: 0, declared: 0, cash: 0, tipIn: 0, sales: 0 };
     for (const s of shifts) {
       const p = shiftPay(s);
       t.total += p.total; t.hours += p.hours; t.otHours += p.otHours; t.tips += p.takeHomeTips; t.wages += p.wages;
       t.chargeTips += (num(s.chargeTips) || 0) / p.share; t.tipShare += (num(s.tipShare) || 0) / p.share;
       t.declared += p.declared; t.cash += p.cash; t.tipIn += p.tipIn; t.sales += num(s.sales) || 0;
+      t.onCheck += p.wages + p.declared + p.tipIn; // what the paycheck pays; cash tips are already in your pocket
       const a = afterDeductions(s, rate, isTaxed ? isTaxed(s) : true);
-      if (a) t.kept += a.kept;
+      if (a) { t.kept += a.kept; t.deductions += a.deductions; }
     }
     const hasRate = rate !== null && rate !== undefined;
     for (const k of Object.keys(t)) if (k !== 'hours' && k !== 'otHours') t[k] = round2(t[k]);
@@ -322,6 +392,7 @@
       count,
       effectiveHourly: t.hours ? round2(t.total / t.hours) : null,
       kept: hasRate ? t.kept : null,
+      onCheckKept: hasRate ? round2(t.onCheck - t.deductions) : null,
       keptHourly: hasRate && t.hours ? round2(t.kept / t.hours) : null,
     });
   }
@@ -473,7 +544,7 @@
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,
-    parseISODate, toISODate, weekStart, summarize, paidHours, overtimeFor, OT_WEEK_HOURS, OT_RATE,
+    parseISODate, toISODate, weekStart, addDays, daysBetween, payPeriodFor, paychecksAround, PAY_FREQS, summarize, paidHours, overtimeFor, OT_WEEK_HOURS, OT_RATE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TipCalc = api;

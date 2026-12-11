@@ -3,7 +3,7 @@
  * Each person uses their own iPhone, so each person's data is separate and private.
  * Photos are never saved; only the numbers you confirm.
  *
- * Jobs: settings.jobs = [{ id, name, wage, payroll }]. Every shift has a jobId.
+ * Jobs: settings.jobs = [{ id, name, wage, payroll, pay }]. pay = the pay schedule (see payPeriodFor in calc.js). Every shift has a jobId.
  * `payroll: false` = paid directly (e.g. babysitting): no taxes are taken out of it.
  */
 (function (root) {
@@ -116,7 +116,7 @@
       return { added, updated };
     },
     exportCSV(calc) {
-      const cols = ['date', 'jobName', 'position', 'timeIn', 'timeOut', 'hours', 'hoursWeek', 'breakMinutes', 'paidHours', 'overtimeHours', 'wage', 'payMultiplier', 'sales', 'chargeTips', 'tipShare', 'declaredTips', 'banquet', 'splitBetween', 'tipShareInCash', 'yourDeclaredTips', 'carryOver', 'cashTips', 'tipIn', 'takeHomeTips', 'wages', 'totalPay', 'effectiveHourly', 'note'];
+      const cols = ['date', 'jobName', 'position', 'timeIn', 'timeOut', 'hours', 'hoursWeek', 'breakMinutes', 'paidHours', 'overtimeHours', 'wage', 'payMultiplier', 'sales', 'chargeTips', 'tipShare', 'declaredTips', 'banquet', 'splitBetween', 'tipShareInCash', 'yourDeclaredTips', 'carryOver', 'cashTips', 'tipIn', 'takeHomeTips', 'wages', 'totalPay', 'effectiveHourly', 'onPaycheck', 'payday', 'note'];
       const esc = v => {
         if (v === null || v === undefined) return '';
         const s = String(v);
@@ -124,12 +124,13 @@
       };
       const rows = [cols.join(',')];
       for (const s of this.all().reverse()) {
-        const p = calc.shiftPay(s);
+        const p = calc.shiftPay(s), pp = calc.payPeriodFor ? calc.payPeriodFor(s.date, this.job(s.jobId).pay) : null;
         const r = Object.assign({}, s, {
           jobName: this.job(s.jobId).name, position: s.job,
           hours: s.hours != null ? calc.round2(s.hours) : '', hoursWeek: s.hoursWeek != null ? calc.round2(s.hoursWeek) : '', paidHours: calc.round2(p.hours), overtimeHours: calc.round2(p.otHours), payMultiplier: p.multiplier,
           banquet: s.banquet ? 'yes' : '', splitBetween: p.share > 1 ? p.share : '', tipShareInCash: s.tipShareCash ? 'yes' : '', yourDeclaredTips: p.declared,
           takeHomeTips: p.takeHomeTips, wages: p.wages, totalPay: p.total, effectiveHourly: p.effectiveHourly,
+          onPaycheck: calc.round2(p.wages + p.declared + p.tipIn), payday: pp ? pp.payday : '',
         });
         rows.push(cols.map(c => esc(r[c])).join(','));
       }

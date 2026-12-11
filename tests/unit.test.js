@@ -620,3 +620,55 @@ test('tip share paid in cash: not taken out of the card tips, and the cash typed
   assert.equal(C.slipTips({ tipShare: 20, declaredTips: 80, tipShareCash: true }), 100);
   assert.equal(C.slipTips({ tipShare: 20, declaredTips: 80 }), 80);
 });
+
+// ── pay periods and paydays ──────────────────────────────────────────────
+test('weekly pay: Mon–Sun, paid the Thursday after', () => {
+  const pay = { freq: 'weekly', startDay: 1, payDay: 4 };
+  for (const d of ['2026-11-23', '2026-11-26', '2026-11-29']) {
+    assert.deepEqual(C.payPeriodFor(d, pay), { from: '2026-11-23', to: '2026-11-29', payday: '2026-12-03' });
+  }
+  assert.equal(C.payPeriodFor('2026-11-30', pay).payday, '2026-12-10');
+  assert.equal(C.payPeriodFor('2026-11-30', Object.assign({}, pay, { payLagWeeks: 1 })).payday, '2026-12-17');
+  // payday on the same weekday the period ends: the next one, not the same day
+  assert.equal(C.payPeriodFor('2026-11-23', { freq: 'weekly', startDay: 1, payDay: 0 }).payday, '2026-12-06');
+});
+
+test('biweekly, semimonthly and monthly pay periods', () => {
+  const b = { freq: 'biweekly', anchor: '2026-11-08', payDay: 5 };
+  assert.deepEqual(C.payPeriodFor('2026-11-21', b), { from: '2026-11-08', to: '2026-11-21', payday: '2026-11-27' });
+  assert.deepEqual(C.payPeriodFor('2026-11-22', b), { from: '2026-11-22', to: '2026-12-05', payday: '2026-12-11' });
+  assert.equal(C.payPeriodFor('2026-11-01', b).from, '2026-10-25'); // before the anchor
+  assert.equal(C.payPeriodFor('2027-03-20', b).from, '2027-03-14'); // across daylight saving
+  assert.equal(C.payPeriodFor('2026-11-01', { freq: 'biweekly' }), null);
+  assert.deepEqual(C.payPeriodFor('2026-02-20', { freq: 'semimonthly', payDelay: 5 }), { from: '2026-02-16', to: '2026-02-28', payday: '2026-03-05' });
+  assert.deepEqual(C.payPeriodFor('2026-02-15', { freq: 'semimonthly', payDelay: 0 }), { from: '2026-02-01', to: '2026-02-15', payday: '2026-02-15' });
+  assert.deepEqual(C.payPeriodFor('2026-12-31', { freq: 'monthly', payDelay: 7 }), { from: '2026-12-01', to: '2026-12-31', payday: '2027-01-07' });
+  assert.equal(C.payPeriodFor('2026-12-31', null), null);
+});
+
+test('paychecksAround: the checks still to come, and the last one paid', () => {
+  const pay = { freq: 'weekly', startDay: 1, payDay: 4 };
+  const fri = C.paychecksAround('2026-12-11', pay);
+  assert.deepEqual(fri.upcoming.map(p => p.payday), ['2026-12-17']);
+  assert.equal(fri.last.payday, '2026-12-10');
+  // Mon–Thu: last week's check hasn't come yet, so two are coming
+  const tue = C.paychecksAround('2026-12-08', pay);
+  assert.deepEqual(tue.upcoming.map(p => p.from), ['2026-11-30', '2026-12-07']);
+  assert.equal(tue.last.payday, '2026-12-03');
+  assert.equal(C.paychecksAround('2026-12-10', pay).upcoming[0].payday, '2026-12-10'); // payday is today
+});
+
+test('summarize: on the paycheck vs cash in hand', () => {
+  const shifts = [
+    { date: '2026-12-07', hours: 5, wage: 16.8, declaredTips: 100, cashTips: 40, tipIn: 10 },
+    { date: '2026-12-08', hours: 0, banquet: true, shareCount: 2, declaredTips: 120, cashTips: 0 },
+  ];
+  const t = C.summarize(shifts, 0.2);
+  assert.equal(t.onCheck, 84 + 100 + 10 + 60);
+  assert.equal(t.cash, 40);
+  assert.equal(C.round2(t.onCheck + t.cash), t.total);
+  assert.equal(t.onCheckKept, C.round2(254 * 0.8));
+  assert.equal(C.summarize(shifts).onCheckKept, null);
+  // a job not paid through payroll: nothing comes out of its pay
+  assert.equal(C.summarize(shifts, 0.2, () => false).onCheckKept, 254);
+});
