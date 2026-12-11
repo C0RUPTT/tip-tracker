@@ -246,30 +246,15 @@ label.inline-money > .money-box input { width: 110px; }
   padding: 8px 14px; font: inherit; font-size: 16px; font-weight: 600; white-space: nowrap; }
 .chip-bar button small { font-weight: 400; opacity: .7; margin-left: 4px; }
 
-/* paychecks + "on paychecks + cash" week/month cards */
+/* "on paychecks + cash" week/month cards, pay schedule */
 .muted { color: var(--muted); }
 .plus-cash { font-size: 17px; font-weight: 600; margin: 2px 0 4px; }
 .plus-cash span { color: var(--muted); font-weight: normal; font-size: 14px; }
 .kv.total-line { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
 .kv.total-line b { font-size: 16px; }
-.card.paycheck { margin-top: 12px; }
-.card.paycheck h3 small { margin-left: 4px; }
-.paycheck-setup { margin-top: 12px; }
 .pay-schedule { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
 .pay-schedule label { display: grid; gap: 4px; }
 .pay-schedule .example { margin: 0; }
 .pay-schedule select { width: 100%; min-height: 44px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); padding: 6px 10px; }
 .pay-schedule .inline { display: grid; grid-template-columns: 1fr; gap: 8px; }
 .pay-schedule .inline select { flex: 1; }
-.check-list { list-style: none; padding: 0; margin: 4px 0 0; }
-.check-list li + li { border-top: 1px solid var(--line); }
-.check-line summary { list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; cursor: pointer; }
-.check-line summary::-webkit-details-marker { display: none; }
-.check-line summary .d, .check-line summary .m { display: flex; flex-direction: column; }
-.check-line summary .d { flex: 1; min-width: 0; }
-.check-line summary .m { text-align: right; flex-shrink: 0; }
-.check-line summary .m small { white-space: nowrap; }
-.check-line summary .m b { font-size: 20px; }
-.check-line.paid summary { opacity: 0.6; }
-.check-line.paid summary .m b { font-size: 16px; }
-.check-more { padding: 0 0 10px; }
