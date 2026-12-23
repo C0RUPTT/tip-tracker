@@ -365,7 +365,26 @@
         set('hoursShift', h, p.found.hoursShift); return done();
       }
     }
-    const h = hrs[0] * 60;
+    // Nothing adds up. "Hours this week" includes this shift, so hours above it are a misread
+    // ("03:40" as 13:40): use time in and out if they fit, or else drop the stray leading 1.
+    // Times that differ from the hours by exactly 10 hours point to the same misread digit.
+    const week = p.fields.hoursWeek ? p.fields.hoursWeek * 60 : null;
+    const fits = m => week === null || m <= week + 1;
+    let h = hrs[0] * 60;
+    for (const a of ins) for (const b of outs) {
+      const len = length(a, b);
+      if (fits(len) && (!fits(h) || Math.abs(Math.abs(len - h) - 600) <= 1)) {
+        set('timeIn', a, a === p.raw.timeIn ? p.found.timeIn : 'computed');
+        set('timeOut', b, b === p.raw.timeOut ? p.found.timeOut : 'computed');
+        set('hoursShift', len / 60, 'computed'); return done();
+      }
+    }
+    if (!fits(h)) {
+      const ok = hrs.find(x => fits(x * 60));
+      if (ok) { h = ok * 60; set('hoursShift', ok, 'computed'); }
+      else if (h > 600 && fits(h - 600)) { h -= 600; set('hoursShift', h / 60, 'computed'); }
+      else p.found.hoursShift = p.found.hoursWeek = 'check';
+    }
     const twice = arr => arr.find(v => arr.filter(x => x === v).length >= 2);
     const out2 = twice(outs), in2 = twice(ins);
     if (out2) { set('timeOut', out2, out2 === p.raw.timeOut ? p.found.timeOut : 'computed'); set('timeIn', toTime(toMin(out2) - h), 'computed'); }

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.12.2';
+  const APP_VERSION = '1.12.3';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -484,7 +484,8 @@
     }
     const hwRaw = fSlip.hoursWeek.value.trim();
     const hoursWeek = hwRaw ? C.parseHours(hwRaw) : null;
-    if (hwRaw && !banquet && (hoursWeek === null || hoursWeek < hours - 0.02 || hoursWeek > 100)) return (err.textContent = 'Hours this week should be like 22:10, and at least this shift\'s hours (it includes this shift). Leave it empty if it isn\'t on your slip.');
+    if (hwRaw && !banquet && (hoursWeek === null || hoursWeek > 100)) return (err.textContent = 'Hours this week should be hours and minutes, like 22:10. Leave it empty if it isn\'t on your slip.');
+    if (hwRaw && !banquet && hoursWeek < hours - 0.02) return (err.textContent = `Hours this shift (${C.formatHM(hours)}) is more than Hours this week (${C.formatHM(hoursWeek)}), so one of them is wrong. Check both against your slip.`);
     const brRaw = fSlip.breakMinutes.value.trim();
     const breakMinutes = brRaw ? parseInt(brRaw, 10) : 0;
     if (brRaw && (!/^\d+$/.test(brRaw) || breakMinutes >= hours * 60)) return (err.textContent = 'Unpaid break should be minutes, like 30, and shorter than the shift.');

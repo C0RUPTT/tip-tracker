@@ -672,3 +672,32 @@ test('summarize: on the paycheck vs cash in hand', () => {
   // a job not paid through payroll: nothing comes out of its pay
   assert.equal(C.summarize(shifts, 0.2, () => false).onCheckKept, 254);
 });
+
+const slipWith = (tin, hours, week) => `Employee Clock Out
+Unit # 28                12/23/2026
+03:11 PM
+Job: TP Server
+${tin}
+Time out:           3:11 PM
+Hours this shift:   ${hours}
+Hours this week:    ${week}
+Sales:             $794.03
+Tipshare:          $33.75
+Carry Over Tips:   $0.00
+Declared Tips:     $97.84
+Charge Tips:       $131.59`;
+
+test('"03:40" misread as 13:40: fixed from the times, or from Hours this week', () => {
+  const read = (...a) => { const [p] = P.parseShifts(slipWith(...a)); return [p.fields.timeIn, p.fields.timeOut, C.formatHM(p.fields.hoursShift), C.formatHM(p.fields.hoursWeek)]; };
+  const right = ['11:31', '15:11', '3:40', '8:47'];
+  assert.deepEqual(read('Time in: 11:31 AM', '03:40', '08:47'), right);
+  assert.deepEqual(read('Time in: 11:31 AM', '13:40', '08:47'), right);
+  assert.deepEqual(read('T~ e nn', '13:40', '08:47'), right);                                       // time in unreadable
+  assert.deepEqual(read('Time in: 11:31 AM', '13:40', '28:47'), ['11:31', '15:11', '3:40', '28:47']); // later in the week
+  assert.deepEqual(read('Time in: 1:31 AM', '13:40', '28:47'), ['01:31', '15:11', '13:40', '28:47']); // a real long shift stays
+});
+
+test('hours above the week total that cannot be repaired are flagged on both fields', () => {
+  const [p] = P.parseShifts(slipWith('T~ e nn', '09:40', '08:47'));
+  assert.equal(p.found.hoursShift, 'check'); assert.equal(p.found.hoursWeek, 'check');
+});
