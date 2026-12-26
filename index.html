@@ -202,8 +202,22 @@
         <p id="calc-result" class="takeaway"></p>
       </div>
 
+      <h2>Budget app</h2>
+      <div class="card" id="budget-card">
+        <p class="hint small">Optional. Sends the date and cash tips of each shift to your own budget app, so your cash counts as income on the day you earned it. Card tips and wages aren't sent, since they're in your paycheck.</p>
+        <p id="budget-status" class="check" hidden></p>
+        <form id="form-budget" novalidate>
+          <label>Connect code <small>(from the budget app: Settings → Tip tracker)</small>
+            <input type="text" name="code" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…"></label>
+          <p class="error" id="budget-error"></p>
+          <button type="submit" class="btn primary">Connect</button>
+        </form>
+        <button class="btn" data-action="budget-sync" id="budget-sync" hidden>Send now</button>
+        <button class="btn" data-action="budget-off" id="budget-off" hidden>Disconnect</button>
+      </div>
+
       <h2>Backup</h2>
-      <p class="hint">Everything is stored only on this phone. Nobody else, including your partner, can see it. Save a backup now and then (to Files, iCloud Drive or email it to yourself) in case the phone is lost or the app is deleted.</p>
+      <p class="hint">Everything is stored only on this phone. Nobody else, including your partner, can see it (only cash tips leave it, and only if you connect a budget app above). Save a backup now and then (to Files, iCloud Drive or email it to yourself) in case the phone is lost or the app is deleted.</p>
       <p id="backup-status" class="hint"></p>
       <button class="btn primary big" data-action="backup">Save backup file</button>
       <button class="btn big" data-action="csv">Export spreadsheet (CSV)</button>
@@ -235,6 +249,7 @@
   <script src="js/store.js"></script>
   <script src="js/ocr.js"></script>
   <script src="js/charts.js"></script>
+  <script src="js/budget.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

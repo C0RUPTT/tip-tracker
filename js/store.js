@@ -1,5 +1,6 @@
 /*
- * store.js: data lives ONLY on this phone (localStorage). Nothing is sent anywhere.
+ * store.js: data lives on this phone (localStorage). Nothing is sent anywhere, unless the
+ * owner connects their own budget app (budget.js: each shift's date and cash tips only).
  * Each person uses their own iPhone, so each person's data is separate and private.
  * Photos are never saved; only the numbers you confirm.
  *
@@ -43,6 +44,7 @@
 
   function save() {
     localStorage.setItem(KEY, JSON.stringify(data));
+    if (Store.onSave) Store.onSave();
   }
 
   function uid() {
@@ -50,6 +52,7 @@
   }
 
   const Store = {
+    onSave: null, // called after every change (budget.js)
     all() {
       return data.shifts.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.timeIn || '').localeCompare(a.timeIn || '')));
     },

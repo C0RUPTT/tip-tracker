@@ -2,7 +2,7 @@
 
 A restaurant tip and pay tracker for iPhone, added to the home screen from Safari. It's a static website with no server and no build step, and it costs nothing to run.
 
-- **Data:** stored only on each phone (localStorage). There are no accounts and nothing is uploaded. Each person uses their own phone, so their data stays separate.
+- **Data:** stored only on each phone (localStorage). There are no accounts and nothing is uploaded, unless you connect your own budget app (below). Each person uses their own phone, so their data stays separate.
 - **Photo reading:** Tesseract.js runs on the phone and is bundled in `vendor/tesseract`. It's free, works offline and never sends the photo anywhere.
 - **Slip parsing:** done in `js/parser.js`. To support a different layout or fix a label OCR keeps misreading, add a regex to `SLIP_FIELDS`.
 - **Jobs:** each job has its own wage and a "paid through payroll" switch (off = no taxes taken out, e.g. babysitting). Shifts can have an unpaid break, overtime (1.5x / 2x) and "tip in".
@@ -19,6 +19,8 @@ A restaurant tip and pay tracker for iPhone, added to the home screen from Safar
   - **The same shift** (suggested for the same time in, or one slip over several shifts): replaces the saved one(s), keeping the cash tips typed for them.
   - **Already counted:** not saved.
 - **What you keep after taxes:** by default it's estimated from the tax rules in `js/tax.js` (Oregon, single). That covers federal brackets with the "no tax on tips" deduction, Social Security and Medicare, Oregon income tax, Paid Leave Oregon and the transit tax, applied to yearly income projected from the shifts logged. Optionally, add paystubs (gross pay and total deductions) to use what the checks really take out; Settings lets you pick either source. **Update `TAX_TABLES` in `js/tax.js` every year.**
+- **Budget app (optional):** Settings → Budget app, paste the connect code from the budget app. Each shift's id, date and cash tips are then sent there (`js/budget.js`), only what changed, and again later if there's no signal. Card tips and wages aren't sent. Erasing the phone disconnects first, so it doesn't delete what was sent. The connection isn't part of a backup file.
+- **Cash tips and taxes:** cash is taxable income, so the estimate counts it and "you keep" takes off its share (at the tax estimate's rate). It's shown apart from paycheck deductions, because it only comes out of the check if the cash is reported at work.
 - **Pay math:** in `js/calc.js`. Declared = Charge − Tipshare. Take-home = Declared + cash. Total = wages + take-home. Effective $/hr = total ÷ hours. Carry Over Tips is stored and flagged but never added.
 
 ## Files
@@ -29,6 +31,7 @@ js/tax.js        tax estimate without a paystub (Oregon, single; yearly tables)
 js/parser.js     OCR text -> slip fields (edit SLIP_FIELDS to adjust)
 js/ocr.js        photo -> text (on device)
 js/store.js      on-phone storage, backup/restore, CSV
+js/budget.js     optional: sends cash tips to a budget app
 js/charts.js     simple bar charts + one-line takeaways
 js/app.js        screens and the add-shift flow
 vendor/tesseract OCR engine + English data (Apache-2.0)

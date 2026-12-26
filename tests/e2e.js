@@ -256,8 +256,11 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('.tabbar >> text=Calendar');
   await selectDay('2026-11-29');
   await page.click('#day-shifts .shift-row');
-  // wages 17.71 + declared 166.54 = 184.25; 15% = 27.64; 204.25 - 27.64 = 176.61 (cash $20 kept in full)
-  assert.match(await page.textContent('#detail-body'), /You keep \(estimate\)\s*\$176\.61/);
+  // wages 17.71 + declared 166.54 = 184.25; 15% = 27.64; 204.25 - 27.64 = 176.61, less the estimate's rate on the $20 cash
+  const cashRate = await page.evaluate(() => TipTax.estimateFromShifts(Store.all(), TipCalc.toISODate(new Date())).rate);
+  const detail = await page.textContent('#detail-body');
+  assert.match(detail, /Taxes on cash tips/);
+  assert.equal(detail.match(/You keep \(estimate\)\s*\$([\d.]+)/)[1], (176.61 - Math.round(cashRate * 2000) / 100).toFixed(2));
   await page.screenshot({ path: path.join(OUT, '12-detail-kept.png') });
   await page.click('#detail [data-action=close]');
 
