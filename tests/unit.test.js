@@ -181,15 +181,13 @@ test('paycheck deductions: rate from paystubs, applied to wages + Declared Tips 
   assert.equal(C.keepFrom(60, rate), 51);           // "if I make $60, I keep $51"
   const shift = { declaredTips: 166.54, cashTips: 20, hours: 8 + 19 / 60, wage: 2.13 };
   const a = C.afterDeductions(shift, rate);
-  // wages 17.71 + declared 166.54 = 184.25 taxed; 15% = 27.64; 15% of the $20 cash = 3.00; total 204.25 - 30.64 = 173.61
+  // wages 17.71 + declared 166.54 = 184.25 taxed; 15% = 27.64; total 204.25 - 27.64 = 176.61
   assert.equal(a.taxed, 184.25);
   assert.equal(a.deductions, 27.64);
-  assert.equal(a.cashTax, 3);
-  assert.equal(a.kept, 173.61);
-  assert.equal(C.afterDeductions(shift, rate, true, 0.1).kept, 174.61); // cash at the tax estimate's own rate
+  assert.equal(a.kept, 176.61);                     // the $20 cash is kept in full
   assert.equal(C.afterDeductions(shift, null), null);
   const sum = C.summarize([shift, shift], rate);
-  assert.equal(sum.kept, 347.22);
+  assert.equal(sum.kept, 353.22);
   assert.equal(C.summarize([shift], null).kept, null);
 });
 
@@ -216,11 +214,11 @@ test('tax estimate: no tips means no tips deduction, federal brackets apply', ()
   near(e.oregon, 0.0475 * 4550 + 0.0675 * 6850 + 0.0875 * (43270 - 11400) - 263, 0.01);
 });
 
-test('tax estimate from shifts: paced over at least 14 days, cash tips counted', () => {
+test('tax estimate from shifts: paced over at least 14 days, cash tips not counted', () => {
   const shifts = [{ date: '2026-12-01', declaredTips: 166.54, cashTips: 50, hours: 8 + 19 / 60, wage: 2.13 }];
   const e = T.estimateFromShifts(shifts, '2026-12-04');
-  // one shift = 17.71 + 166.54 + 50 cash = 234.25 per 14 days -> x 365/14
-  near(e.income, 234.25 * 365 / 14, 0.01);
+  // one shift = 17.71 + 166.54 = 184.25 per 14 days -> x 365/14
+  near(e.income, 184.25 * 365 / 14, 0.01);
   assert.equal(e.shiftsUsed, 1);
   assert.equal(e.taxYear, 2026);
   assert.ok(e.rate > 0.08 && e.rate < 0.12, String(e.rate));
@@ -236,11 +234,10 @@ test('unpaid break, overtime and tip in', () => {
   assert.equal(p.takeHomeTips, 125);          // 100 + 10 + 15
   assert.equal(p.total, 326.6);
   assert.equal(p.effectiveHourly, 40.83);
-  // paycheck deductions apply to wages + declared + tip in (not cash); none for a job outside payroll
+  // taxes apply to wages + declared + tip in (not cash); none for a job outside payroll
   assert.equal(C.afterDeductions(s, 0.1).deductions, 31.66);
   const off = C.afterDeductions(s, 0.1, false);
   assert.equal(off.deductions, 0);
-  assert.equal(off.cashTax, 0);
   assert.equal(off.kept, 326.6);
 });
 
@@ -255,8 +252,8 @@ test('summarize: totals by kind, per-job payroll', () => {
   assert.equal(t.tipShare, 58.33);
   assert.equal(t.cash, 20);
   assert.equal(t.total, 408.94);              // 222.40 + 166.54 + 20
-  // kept: restaurant 320.94 - 10% of (134.40 + 166.54) - 10% of 20 = 288.85; babysitting 88 untouched
-  assert.equal(t.kept, 376.85);
+  // kept: restaurant 320.94 - 10% of (134.40 + 166.54) = 290.85; babysitting 88 untouched
+  assert.equal(t.kept, 378.85);
 });
 
 test('overtime: from the slip\'s Hours this week, only the part past 40', () => {
@@ -412,18 +409,16 @@ test('no double counting: scanning a shift that is already saved', () => {
   assert.equal(C.compareToSaved(read(lunch), [Object.assign({}, lunch, { timeIn: '', timeOut: '' })]).action, 'skip');
 });
 
-test('cash tips are taxable, but never come out of the paycheck number', () => {
+test('cash tips are never taxed: not in deductions, not in the tax estimate', () => {
   const base = { date: '2026-11-29', hours: 8, wage: 16.8, declaredTips: 166.54, chargeTips: 224.87, tipShare: 58.33 };
-  const withTips = Object.assign({}, base, { cashTips: 100 });
-  const noCash = C.afterDeductions(base, 0.2, true), withCash = C.afterDeductions(withTips, 0.2, true, 0.1);
-  assert.equal(withCash.deductions, noCash.deductions);
-  assert.equal(withCash.cashTax, 10);
-  assert.equal(withCash.kept, C.round2(noCash.kept + 90));
-  assert.equal(C.summarize([withTips], 0.2).onCheckKept, C.summarize([base], 0.2).onCheckKept);
+  const noCash = C.afterDeductions(base, 0.2, true);
+  const withCash = C.afterDeductions(Object.assign({}, base, { cashTips: 100 }), 0.2, true);
+  assert.equal(withCash.taxed, noCash.taxed);            // cash is not part of what's taxed
+  assert.equal(withCash.deductions, noCash.deductions);  // so taxes don't change
+  assert.equal(withCash.kept, C.round2(noCash.kept + 100)); // all $100 of cash is kept
   const T = require('../js/tax.js');
-  const a = T.estimateFromShifts([base], '2026-11-30'), b = T.estimateFromShifts([withTips], '2026-11-30');
-  near(b.income - a.income, 100 * 365 / 14, 0.01); // Social Security + Medicare is owed on cash too
-  near(b.fica - a.fica, 100 * 365 / 14 * 0.0765, 0.01);
+  const a = T.estimateFromShifts([base], '2026-11-30'), b = T.estimateFromShifts([Object.assign({}, base, { cashTips: 500 })], '2026-11-30');
+  assert.equal(b.total, a.total); assert.equal(b.rate, a.rate);
 });
 
 // ── budget app connection ──

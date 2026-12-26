@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, Budget = self.TipBudget, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.13.0';
+  const APP_VERSION = '1.13.1';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -33,11 +33,9 @@
     const stubRate = C.deductionRate(st.paystubs);
     const est = self.TipTax.estimateFromShifts(Store.all().filter(isTaxed), today());
     const usePaystubs = stubRate !== null && st.deductionSource !== 'rules';
-    return { rate: usePaystubs ? stubRate : est.rate, cashRate: est.rate, source: usePaystubs ? 'paystubs' : 'rules', stubRate, est };
+    return { rate: usePaystubs ? stubRate : est.rate, source: usePaystubs ? 'paystubs' : 'rules', stubRate, est };
   }
   const rate = () => deductionInfo().rate;
-  /** Totals with what's kept: paycheck deductions at the chosen rate, cash tips at the tax estimate's. */
-  const summarize = shifts => { const i = deductionInfo(); return C.summarize(shifts, i.rate, isTaxed, i.cashRate); };
   function toast(msg) {
     const t = $('#toast'); t.textContent = msg; t.hidden = false;
     clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), Math.max(2600, msg.length * 55));
@@ -77,10 +75,10 @@
     </button></li>`;
   }
   function renderHomeTotals() {
-    const all = Store.all(), wk = C.weekStart(today(), weekStartDay()), mo = today().slice(0, 7);
+    const all = Store.all(), wk = C.weekStart(today(), weekStartDay()), mo = today().slice(0, 7), r = rate();
     const wkEnd = C.addDays(wk, 6);
-    $('#sum-week').innerHTML = sumCard('This week', summarize(all.filter(s => s.date >= wk && s.date <= wkEnd)), `${prettyDate(wk)} – ${prettyDate(wkEnd)}`);
-    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], summarize(all.filter(s => s.date.startsWith(mo))));
+    $('#sum-week').innerHTML = sumCard('This week', C.summarize(all.filter(s => s.date >= wk && s.date <= wkEnd), r, isTaxed), `${prettyDate(wk)} – ${prettyDate(wkEnd)}`);
+    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], C.summarize(all.filter(s => s.date.startsWith(mo)), r, isTaxed));
   }
 
   // ── pay schedules: each job's pay periods and paydays (job.pay, see payPeriodFor in calc.js) ──
@@ -577,7 +575,7 @@
     const flags = C.shiftFlags(s);
     const info = deductionInfo();
     const job = jobOf(s);
-    const a = C.afterDeductions(s, info.rate, job.payroll !== false, info.cashRate);
+    const a = C.afterDeductions(s, info.rate, job.payroll !== false);
     const brk = p.breakHours ? ` after a ${Math.round(p.breakHours * 60)}m break` : '';
     const w = C.num(s.wage) || 0;
     const wageText = p.otHours
@@ -597,8 +595,7 @@
         <tr class="total"><td>= Total pay</td><td>${C.money(p.total)}</td></tr>
         <tr><td>÷ ${C.formatHoursLong(p.hours)} = Effective pay per hour</td><td>${p.effectiveHourly === null ? '—' : C.money(p.effectiveHourly)}</td></tr>
         ${a && !a.payroll ? `<tr><td>− Taxes <small>(${esc(job.name)} isn't paid through payroll, so nothing is taken out)</small></td><td>$0.00</td></tr>` : ''}
-        ${a && a.payroll ? `<tr><td>− Taxes &amp; deductions <small>(${C.percent(a.rate)} of wages + Declared Tips${p.tipIn ? ' + tip in' : ''}, ${C.money(a.taxed)}; ${info.source === 'paystubs' ? 'from your paystubs' : 'tax estimate'})</small></td><td>−${C.money(a.deductions)}</td></tr>` : ''}
-        ${a && a.cashTax ? `<tr><td>− Taxes on cash tips <small>(${C.percent(a.cashRate)} of ${C.money(p.cash)}, tax estimate)</small></td><td>−${C.money(a.cashTax)}</td></tr>` : ''}
+        ${a && a.payroll ? `<tr><td>− Taxes &amp; deductions <small>(${C.percent(a.rate)} of wages + Declared Tips${p.tipIn ? ' + tip in' : ''}, ${C.money(a.taxed)}${p.cash ? `; your ${C.money(p.cash)} cash isn't taxed` : ''}; ${info.source === 'paystubs' ? 'from your paystubs' : 'tax estimate'})</small></td><td>−${C.money(a.deductions)}</td></tr>` : ''}
         ${a ? `
         <tr class="kept"><td>= You keep (estimate)</td><td>${C.money(a.kept)}</td></tr>
         <tr><td>Kept per hour</td><td>${a.keptHourly === null ? '—' : C.money(a.keptHourly)}</td></tr>` : ''}
@@ -840,7 +837,7 @@
   function renderCalSummary(inMonth) {
     const box = $('#month-summary');
     const list = calDay ? inMonth.filter(s => s.date === calDay) : inMonth;
-    const sum = summarize(list);
+    const sum = C.summarize(list, rate(), isTaxed);
     const perHour = sum.effectiveHourly === null ? '—' : C.money(sum.effectiveHourly) + '/hr';
     box.classList.toggle('day-mode', !!calDay);
     if (!calDay) {
@@ -917,7 +914,7 @@
 
     const list = Store.all().filter(s => s.date >= range.from && s.date <= range.to && (stats.job === 'all' || s.jobId === stats.job));
     const info = deductionInfo();
-    const t = C.summarize(list, info.rate, isTaxed, info.cashRate);
+    const t = C.summarize(list, info.rate, isTaxed);
     const row = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${v}</b></div>`;
     $('#totals').innerHTML = !list.length ? '<p class="hint">No shifts in this period.</p>' : `
       <h3>Totals</h3><div class="big-num">${C.money(t.total)}</div><p class="hint small">total pay (wages + tips) from ${t.count} ${t.count === 1 ? 'shift' : 'shifts'}</p>
@@ -1039,7 +1036,7 @@
     const stubs = (st.paystubs || []).slice().sort((x, y) => (y.date || '').localeCompare(x.date || ''));
     const info = deductionInfo(), e = info.est;
     let html = `<div class="big-num">${C.percent(info.rate)}</div>
-      <div>of your wages and tips goes to taxes, ${info.source === 'paystubs'
+      <div>of your wages and Declared Tips goes to taxes, ${info.source === 'paystubs'
         ? `based on <b>your paystubs</b> (${stubs.length}).`
         : '<b>estimated from the tax rules</b> (Oregon, single).'}</div>`;
     if (info.stubRate !== null) {
@@ -1050,12 +1047,12 @@
       if (gap > 0.02) html += `<p class="hint small">Your checks take out more than your taxes are likely to be. The extra usually comes back as a refund at tax time, so the tax estimate is closer to what you really keep over the year.</p>`;
       else if (gap < -0.02) html += `<p class="hint small">Your checks take out less than the tax estimate, so you might owe a little at tax time.</p>`;
     }
-    html += `<p class="hint small">Cash tips are taxable too, so the tax estimate's ${C.percent(info.cashRate)} is taken off them. If you don't report them at work, nothing is withheld for them, so set that part aside for tax time. In any month you make $20 or more in tips, you're supposed to report them all to your employer, cash included. Jobs not paid through payroll (like babysitting) have nothing taken out here. A refund or bill at tax time isn't included.</p>`;
+    html += `<p class="hint small">Cash tips that aren't on your slip don't go through payroll, so they're counted in full. Jobs not paid through payroll (like babysitting) have nothing taken out here. A refund or bill at tax time isn't included.</p>`;
     $('#deduction-summary').innerHTML = html;
 
     const row = (label, v) => `<tr><td>${label}</td><td>${C.money(v, { whole: true })}</td></tr>`;
     $('#estimate-body').innerHTML = `
-      <p class="hint small">Based on the pace of your shifts${e.shiftsUsed ? ` (${e.shiftsUsed} in the last 90 days)` : ' (no shifts yet, so only payroll taxes show)'}: about <b>${C.money(e.income, { whole: true })} a year</b> in wages + tips, cash included. ${e.taxYear} tax figures.</p>
+      <p class="hint small">Based on the pace of your shifts${e.shiftsUsed ? ` (${e.shiftsUsed} in the last 90 days)` : ' (no shifts yet, so only payroll taxes show)'}: about <b>${C.money(e.income, { whole: true })} a year</b> in wages + Declared Tips. ${e.taxYear} tax figures.</p>
       <table>
         ${row('Social Security + Medicare (7.65%)', e.fica)}
         ${row(`Federal income tax <small>(after the $${Math.round(e.tipsDeduction).toLocaleString()} “no tax on tips” deduction)</small>`, e.federal)}
@@ -1064,7 +1061,7 @@
         ${row('Oregon transit tax (0.1%)', e.transit)}
         <tr class="total"><td>Total a year (${C.percent(e.rate)})</td><td>${C.money(e.total, { whole: true })}</td></tr>
       </table>
-      <p class="hint small">The federal tips deduction covers up to $25,000 of tips a year (2025–2028); Oregon kept it for 2026. It only covers tips you report. Not included: credits like the Earned Income Credit, which would make your taxes lower. An estimate, not tax advice.</p>`;
+      <p class="hint small">The federal tips deduction covers up to $25,000 of tips a year (2025–2028); Oregon kept it for 2026. Not included: credits like the Earned Income Credit, which would make your taxes lower. An estimate, not tax advice.</p>`;
 
     const advice = C.paystubAdvice(stubs, today());
     $('#stub-advice').textContent = advice.text;

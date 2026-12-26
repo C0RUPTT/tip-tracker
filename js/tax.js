@@ -5,7 +5,7 @@
  * update them once a year (IRS + Oregon publish new figures every fall).
  *
  * Method (yearly, then turned into one percentage):
- *   income        = projected yearly wages + tips, cash included (from the pace of logged shifts)
+ *   income        = projected yearly wages + Declared Tips (from the pace of logged shifts)
  *   federal tax   = brackets on (income - standard deduction - tips deduction*)
  *   FICA          = 7.65% of income (Social Security up to the wage base + Medicare)
  *   Oregon tax    = brackets on (income - tips deduction* - federal tax subtraction - OR standard deduction)
@@ -15,8 +15,7 @@
  *   * "No tax on tips": up to $25,000 of tips a year (2025-2028), phased out above $150,000.
  *     Oregon kept this deduction for 2026 (SB 1507).
  *
- * Cash tips are taxable income like card tips, so they count here. The tips deduction covers them only if
- * they're reported (to the employer, or on Form 4137), which this assumes.
+ * Cash tips that are not on the slip are not counted (they don't go through payroll).
  * Credits such as the Earned Income Credit are NOT included, so the estimate may be a bit high.
  */
 (function (root) {
@@ -59,7 +58,7 @@
     return tax;
   }
 
-  /** Yearly taxes for a given yearly income (wages + tips) and tips amount. */
+  /** Yearly taxes for a given yearly income (wages + declared tips) and tips amount. */
   function yearlyTaxes(income, tips, year) {
     const { t } = tablesFor(year);
     const F = t.federal, O = t.oregon;
@@ -90,7 +89,7 @@
     let pay = 0, tips = 0, earliest = todayISO;
     for (const s of recent) {
       const p = C.shiftPay(s);
-      pay += p.wages + p.declared + p.tipIn + p.cash; tips += p.declared + p.tipIn + p.cash;
+      pay += p.wages + p.declared + p.tipIn; tips += p.declared + p.tipIn;
       if (s.date < earliest) earliest = s.date;
     }
     const days = Math.min(90, Math.max(14, Math.round((today - C.parseISODate(earliest)) / 864e5) + 1));

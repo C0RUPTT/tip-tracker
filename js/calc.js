@@ -17,9 +17,7 @@
  *   Deduction rate  = total deductions / gross pay   (summed over every paystub entered)
  *   Deductions      = rate x (wages + Declared Tips + Tip in)  (what payroll sees and withholds on);
  *                     zero for a job that isn't paid through payroll (e.g. babysitting)
- *   Tax on cash     = the tax estimate's rate x cash tips. Kept apart from deductions: it's owed, but it
- *                     only comes out of the paycheck if the cash is reported at work.
- *   You keep        = total pay - deductions - tax on cash
+ *   You keep        = total pay - deductions          (cash tips not on the slip are kept in full)
  *
  * Banquet / party checkouts (shift.banquet): printed for a banquet account, with the whole party's
  * tips. Your part = the slip's tips / shift.shareCount (the servers who shared it). Tips only: the
@@ -348,17 +346,15 @@
     return { recent, old, status, text };
   }
 
-  /** What's left of one shift after paycheck deductions and tax on cash tips (null if no rate yet). cashRate defaults to rate. */
-  function afterDeductions(shift, rate, throughPayroll, cashRate) {
+  /** What's left of one shift after paycheck deductions (null if no rate yet). */
+  function afterDeductions(shift, rate, throughPayroll) {
     if (rate === null || rate === undefined) return null;
     const p = shiftPay(shift);
     const payroll = throughPayroll !== false;
     const taxed = payroll ? round2(p.wages + p.declared + p.tipIn) : 0;
     const deductions = round2(taxed * rate);
-    const cr = cashRate === null || cashRate === undefined ? rate : cashRate;
-    const cashTax = payroll ? round2(p.cash * cr) : 0;
-    const kept = round2(p.total - deductions - cashTax);
-    return { rate, cashRate: cr, payroll, taxed, deductions, cashTax, kept, keptHourly: p.hours ? round2(kept / p.hours) : null };
+    const kept = round2(p.total - deductions);
+    return { rate, payroll, taxed, deductions, kept, keptHourly: p.hours ? round2(kept / p.hours) : null };
   }
 
   /** "If I make $60 (on my paycheck), what do I keep?" */
@@ -376,7 +372,7 @@
    * Totals for a list of shifts. `rate` (optional) adds "kept after taxes";
    * `isTaxed(shift)` (optional) says whether a shift's job goes through payroll.
    */
-  function summarize(shifts, rate, isTaxed, cashRate) {
+  function summarize(shifts, rate, isTaxed) {
     const t = { total: 0, hours: 0, otHours: 0, tips: 0, wages: 0, kept: 0, onCheck: 0, deductions: 0, chargeTips: 0, tipShare: 0, declared: 0, cash: 0, tipIn: 0, sales: 0 };
     for (const s of shifts) {
       const p = shiftPay(s);
@@ -384,7 +380,7 @@
       t.chargeTips += (num(s.chargeTips) || 0) / p.share; t.tipShare += (num(s.tipShare) || 0) / p.share;
       t.declared += p.declared; t.cash += p.cash; t.tipIn += p.tipIn; t.sales += num(s.sales) || 0;
       t.onCheck += p.wages + p.declared + p.tipIn; // what the paycheck pays; cash tips are already in your pocket
-      const a = afterDeductions(s, rate, isTaxed ? isTaxed(s) : true, cashRate);
+      const a = afterDeductions(s, rate, isTaxed ? isTaxed(s) : true);
       if (a) { t.kept += a.kept; t.deductions += a.deductions; }
     }
     const hasRate = rate !== null && rate !== undefined;
