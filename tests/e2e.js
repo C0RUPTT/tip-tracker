@@ -516,7 +516,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
     Store.upsert({ jobId: j, date: '2028-12-05', banquet: true, shareCount: 2, timeIn: '18:34', timeOut: '20:48', slipHours: 2 + 14 / 60, hours: 0, wage: 16.8, declaredTips: 119.37, chargeTips: 150, tipShare: 30.63, cashTips: 0 });
   });
   await page.reload();
-  assert.match(await page.textContent('#toast'), /Moved your banquet slip from 2028 to Sat 12\/5 2026 \(the year on the slip was misread\)/);
+  assert.match(await page.textContent('#toast'), /Moved your banquet slip from 2028 to Sat 12\/5 2026 \(the year was wrong\)/);
   assert.deepEqual(await page.evaluate(() => Store.all().map(s => s.date)), ['2026-12-05', '2026-12-05', '2026-12-05', '2026-12-04']);
   // "This week" no longer counts shifts after the week (it did: a 2028 date counted as this week)
   await page.evaluate(() => Store.upsert({ jobId: Store.jobs()[0].id, date: '2027-01-20', hours: 1, wage: 16.8, declaredTips: 1000, cashTips: 0 }));

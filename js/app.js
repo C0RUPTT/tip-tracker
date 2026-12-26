@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, Budget = self.TipBudget, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.13.1';
+  const APP_VERSION = '1.14.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -36,6 +36,13 @@
     return { rate: usePaystubs ? stubRate : est.rate, source: usePaystubs ? 'paystubs' : 'rules', stubRate, est };
   }
   const rate = () => deductionInfo().rate;
+  /** What the paystubs paid on top of the shifts logged (schedule-change pay). */
+  const payrollJobs = () => Store.jobs().filter(j => j.payroll !== false);
+  const extraInfo = () => C.extraPay(Store.settings().paystubs, Store.all(), payrollJobs(), weekStartDay());
+  /** Totals with what's kept, extra pay from the stubs included. */
+  function totals(list, r = rate()) {
+    return C.addExtra(C.summarize(list, r, isTaxed), C.extraFor(list, Store.all(), extraInfo(), payrollJobs(), weekStartDay()), r);
+  }
   function toast(msg) {
     const t = $('#toast'); t.textContent = msg; t.hidden = false;
     clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), Math.max(2600, msg.length * 55));
@@ -64,7 +71,8 @@
       <div class="kv total-line"><span>Total</span><b>${C.money(s.total)}</b></div>
       <div class="kv"><span>Hours</span><b>${s.hours ? C.formatHoursLong(s.hours) : '0'}</b></div>
       <div class="kv"><span>Per hour</span><b>${s.effectiveHourly === null ? '—' : C.money(s.effectiveHourly)}</b></div>
-      ${s.kept !== null ? `<div class="kv kept"><span>You keep ≈</span><b>${C.money(s.kept)}</b></div>` : ''}`;
+      ${s.extra ? `<div class="kv"><span>Extra pay ≈</span><b>${C.money(s.extra)}</b></div>` : ''}
+      ${s.kept !== null ? `<div class="kv"><span>Checks after tax ≈</span><b>${C.money(s.onCheckKept)}</b></div><div class="kv kept"><span>You keep ≈</span><b>${C.money(s.kept)}</b></div>` : ''}`;
   }
   function shiftRow(s) {
     const p = C.shiftPay(s);
@@ -77,8 +85,8 @@
   function renderHomeTotals() {
     const all = Store.all(), wk = C.weekStart(today(), weekStartDay()), mo = today().slice(0, 7), r = rate();
     const wkEnd = C.addDays(wk, 6);
-    $('#sum-week').innerHTML = sumCard('This week', C.summarize(all.filter(s => s.date >= wk && s.date <= wkEnd), r, isTaxed), `${prettyDate(wk)} – ${prettyDate(wkEnd)}`);
-    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], C.summarize(all.filter(s => s.date.startsWith(mo)), r, isTaxed));
+    $('#sum-week').innerHTML = sumCard('This week', totals(all.filter(s => s.date >= wk && s.date <= wkEnd), r), `${prettyDate(wk)} – ${prettyDate(wkEnd)}`);
+    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], totals(all.filter(s => s.date.startsWith(mo)), r));
   }
 
   // ── pay schedules: each job's pay periods and paydays (job.pay, see payPeriodFor in calc.js) ──
@@ -806,8 +814,13 @@
   let calMonth = today().slice(0, 7), calDay = null;
   function renderCalendar() {
     const [y, m] = calMonth.split('-').map(Number);
-    $('#month-label').textContent = MONTHS[m - 1] + ' ' + y;
     const all = Store.all();
+    $('#month-label').textContent = MONTHS[m - 1] + ' ' + y;
+    // Tap the month to jump: only months with shifts, so one saved under the wrong year is easy to spot.
+    const months = {};
+    for (const s of all) months[s.date.slice(0, 7)] = (months[s.date.slice(0, 7)] || 0) + 1;
+    for (const k of [calMonth, today().slice(0, 7)]) months[k] = months[k] || 0;
+    $('#month-jump').innerHTML = Object.keys(months).sort().reverse().map(k => `<option value="${k}" ${k === calMonth ? 'selected' : ''}>${MONTHS[Number(k.slice(5)) - 1]} ${k.slice(0, 4)} (${months[k]} ${months[k] === 1 ? 'shift' : 'shifts'})</option>`).join('');
     const inMonth = all.filter(s => s.date.startsWith(calMonth));
     if (calDay && !calDay.startsWith(calMonth)) calDay = null;
     renderCalSummary(inMonth);
@@ -830,6 +843,7 @@
     $('#cal').innerHTML = html;
     renderDay();
   }
+  $('#month-jump').addEventListener('change', e => { calMonth = e.target.value; calDay = null; renderCalendar(); });
   /**
    * Above the calendar. No day picked: one line for the month. A day tapped: a small two-line
    * breakdown of that day (total, hours, per hour; then tips, wages, kept). Tap again or ✕: month.
@@ -914,12 +928,14 @@
 
     const list = Store.all().filter(s => s.date >= range.from && s.date <= range.to && (stats.job === 'all' || s.jobId === stats.job));
     const info = deductionInfo();
-    const t = C.summarize(list, info.rate, isTaxed);
+    const t = totals(list, info.rate);
     const row = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${v}</b></div>`;
     $('#totals').innerHTML = !list.length ? '<p class="hint">No shifts in this period.</p>' : `
       <h3>Totals</h3><div class="big-num">${C.money(t.total)}</div><p class="hint small">total pay (wages + tips) from ${t.count} ${t.count === 1 ? 'shift' : 'shifts'}</p>
       ${row('On paychecks <small>(wages + Declared Tips' + (t.tipIn ? ' + tip in' : '') + ')</small>', C.money(t.onCheck))}
       ${row('+ Cash tips <small>(already in hand)</small>', C.money(t.cash))}
+      ${t.extra ? row('+ Extra on your checks ≈ <small>(schedule-change pay, from your paystubs)</small>', C.money(t.extra)) : ''}
+      ${row('Paychecks after taxes ≈', C.money(t.onCheckKept))}
       ${row('You keep after taxes ≈', C.money(t.kept), 'kept')}
       ${row('Pay per hour', t.effectiveHourly === null ? '—' : C.money(t.effectiveHourly))}
       ${row('Hours worked', C.formatHoursLong(t.hours))}
@@ -1066,10 +1082,27 @@
     const advice = C.paystubAdvice(stubs, today());
     $('#stub-advice').textContent = advice.text;
     $('#stub-advice').className = 'check ' + (advice.old.length ? 'warn' : advice.status === 'plenty' || advice.status === 'good' ? 'ok' : '');
-    $('#stub-list').innerHTML = stubs.map(p => `<li class="stub-row"><span>${p.date ? prettyDate(p.date) : 'Paystub'}${advice.old.includes(p) ? ' <small>(old)</small>' : ''}: ${C.money(C.num(p.gross))} gross, ${C.money(C.num(p.deductions))} taken out <small>(${C.percent(C.num(p.deductions) / C.num(p.gross))})</small></span>
+    const extra = extraInfo();
+    const md = iso => C.parseISODate(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const compare = p => {
+      const x = extra.stubs[p.id];
+      if (!x) return 'No shifts logged for this check yet, or its pay date is off.';
+      const range = `${md(x.from)} – ${md(x.to)}`;
+      if (!x.ok) return `⚠️ Your shifts for ${range} add up to ${C.money(x.logged)}. A shift may be missing or on the wrong day, or this pay date is off.`;
+      return x.extra >= 1 ? `Your shifts for ${range}: ${C.money(x.logged)}. The check had <b>${C.money(x.extra)} extra</b>, like pay for schedule changes.` : `Matches your shifts for ${range}.`;
+    };
+    $('#stub-list').innerHTML = stubs.map(p => `<li class="stub-row"><span>${p.date ? prettyDate(p.date) : 'Paystub'}${advice.old.includes(p) ? ' <small>(old)</small>' : ''}: ${C.money(C.num(p.gross))} gross, ${C.money(C.num(p.deductions))} taken out <small>(${C.percent(C.num(p.deductions) / C.num(p.gross))})</small>
+      <small class="stub-compare">${compare(p)}</small><label class="stub-date">Pay date <input type="date" data-stubdate="${esc(p.id)}" value="${esc(p.date || '')}"></label></span>
       <button data-action="del-stub" data-stub="${esc(p.id)}">Remove</button></li>`).join('');
     updateCalc();
   }
+
+  document.addEventListener('change', e => {
+    const id = e.target.dataset && e.target.dataset.stubdate;
+    if (!id || !e.target.value) return;
+    Store.setSetting('paystubs', (Store.settings().paystubs || []).map(p => (p.id === id ? Object.assign({}, p, { date: e.target.value }) : p)));
+    renderDeductions();
+  });
 
   function updateCalc() {
     const r = rate();
@@ -1223,14 +1256,15 @@
   // One time: work out overtime for shifts saved before overtime was split by the week.
   if (!Store.settings().overtimeV2) { for (const j of Store.jobs()) recalcOvertime(j.id); Store.setSetting('overtimeV2', true); }
   // Banquet slips saved on the wrong day by version 1.7 (or typed in a day later): put them back.
-  // Shifts saved with a year in the future (a slip's 2026 read as 2028): move them to the real year.
+  // Shifts saved under the wrong year (2026 read or typed as 2028 or 2020): move them to the real one.
   const fixedYears = [];
   for (const s of Store.all()) {
-    const d = C.fixSlipYear(s.date, today());
-    if (d !== s.date && s.date > today()) { Store.upsert(Object.assign({}, s, { date: d })); fixedYears.push(`${s.banquet ? 'your banquet slip' : 'a shift'} from ${s.date.slice(0, 4)} to ${prettyDate(d)} ${d.slice(0, 4)}`); }
+    const d = s.date > today() ? C.fixSlipYear(s.date, today()) : C.fixSavedYear(s);
+    if (d !== s.date) { Store.upsert(Object.assign({}, s, { date: d })); fixedYears.push(`${s.banquet ? 'your banquet slip' : 'a shift'} from ${s.date.slice(0, 4)} to ${prettyDate(d)} ${d.slice(0, 4)}`); }
   }
+  if (fixedYears.length) for (const j of Store.jobs()) recalcOvertime(j.id);
   const fixedAtStart = fixedYears.concat(repairBanquetDates(true));
   show('home');
-  if (fixedAtStart.length) toast(`Moved ${fixedAtStart.join(', ')}${fixedYears.length ? ' (the year on the slip was misread)' : ': the day of the shift it was part of'}.`);
+  if (fixedAtStart.length) toast(`Moved ${fixedAtStart.join(', ')}${fixedYears.length ? ' (the year was wrong)' : ': the day of the shift it was part of'}.`);
   self.TipApp = { show, startAdd };
 })();

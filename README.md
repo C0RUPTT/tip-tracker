@@ -20,6 +20,8 @@ A restaurant tip and pay tracker for iPhone, added to the home screen from Safar
   - **Already counted:** not saved.
 - **What you keep after taxes:** by default it's estimated from the tax rules in `js/tax.js` (Oregon, single). That covers federal brackets with the "no tax on tips" deduction, Social Security and Medicare, Oregon income tax, Paid Leave Oregon and the transit tax, applied to yearly income projected from the shifts logged. Optionally, add paystubs (gross pay and total deductions) to use what the checks really take out; Settings lets you pick either source. **Update `TAX_TABLES` in `js/tax.js` every year.**
 - **Budget app (optional):** Settings → Budget app, paste the connect code from the budget app. Each shift's id, date and cash tips are then sent there (`js/budget.js`), only what changed, and again later if there's no signal. Card tips and wages aren't sent. Erasing the phone disconnects first, so it doesn't delete what was sent. The connection isn't part of a backup file.
+- **Extra on checks:** each paystub's gross is compared with the shifts of the period it paid for (`extraPay` in `js/calc.js`). What's left over (like Oregon's schedule-change pay, stub lines "OR Full Rate" / "OR Half Rate") is averaged and added to the after-tax numbers. A gap over 10% is shown as a missing shift or wrong date instead.
+- **Wrong years:** a shift dated more than about a year before it was saved is moved to the right year when the app opens. Tapping the month on the calendar lists every month with shifts.
 - **Pay math:** in `js/calc.js`. Declared = Charge − Tipshare. Take-home = Declared + cash. Total = wages + take-home. Effective $/hr = total ÷ hours. Carry Over Tips is stored and flagged but never added.
 
 ## Files

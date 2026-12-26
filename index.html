@@ -134,7 +134,7 @@
     <section id="view-calendar" class="view" hidden>
       <div class="month-nav">
         <button class="btn icon" data-action="prev-month" aria-label="Previous month">‹</button>
-        <h2 id="month-label"></h2>
+        <div class="month-jump"><h2 id="month-label"></h2><select id="month-jump" aria-label="Jump to a month"></select></div>
         <button class="btn icon" data-action="next-month" aria-label="Next month">›</button>
       </div>
       <div id="month-summary" class="month-summary"></div>
@@ -185,8 +185,8 @@
       <form id="form-stub" class="card" novalidate>
         <h3>Optional: add a paystub</h3>
         <p id="stub-advice" class="check"></p>
-        <p class="hint small">Any recent paystub works, even one covering a week or two: the app only uses it to learn what share gets taken out.</p>
-        <label>Pay date <input type="date" name="date"></label>
+        <p class="hint small">Any recent paystub works, even one covering a week or two: the app uses it to learn what share gets taken out, and what your checks pay on top of the hours and tips you log.</p>
+        <label>Pay date <small>(so it can be compared with the shifts it paid for)</small> <input type="date" name="date"></label>
         <label>Gross pay <small>(total earnings before anything is taken out, tips included)</small>
           <span class="money-box">$<input type="text" name="gross" inputmode="decimal" placeholder="850.00"></span></label>
         <label>Total deductions <small>(everything taken out: federal, Social Security, Medicare, state, insurance…)</small>

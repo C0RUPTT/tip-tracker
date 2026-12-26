@@ -258,3 +258,10 @@ label.inline-money > .money-box input { width: 110px; }
 .pay-schedule select { width: 100%; min-height: 44px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); padding: 6px 10px; }
 .pay-schedule .inline { display: grid; grid-template-columns: 1fr; gap: 8px; }
 .pay-schedule .inline select { flex: 1; }
+
+/* calendar: tap the month to jump to any month with shifts */
+.month-jump { position: relative; }
+.month-jump h2::after { content: ' ▾'; color: var(--muted); font-size: .7em; }
+.month-jump select { position: absolute; inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); opacity: 0; font-size: 16px; }
+.stub-compare, .stub-date { display: block; margin-top: 6px; color: var(--muted); }
+.stub-date input { width: auto; }

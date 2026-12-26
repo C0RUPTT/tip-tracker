@@ -421,6 +421,38 @@ test('cash tips are never taxed: not in deductions, not in the tax estimate', ()
   assert.equal(b.total, a.total); assert.equal(b.rate, a.rate);
 });
 
+test('extra pay on the stubs: what the check paid beyond the logged shifts', () => {
+  const job = { id: 'j', payroll: true };
+  const sh = (date, declaredTips, hours) => ({ id: date, jobId: 'j', date, hours, wage: 16.8, declaredTips, cashTips: 50 });
+  const shifts = [sh('2026-12-04', 400, 20), sh('2026-12-09', 450, 15), sh('2026-12-16', 500, 20), sh('2026-12-19', 64, 0)];
+  const stubs = [{ id: 'b', date: '2026-12-14', gross: 766, deductions: 153.2 }, { id: 'c', date: '2026-12-21', gross: 742, deductions: 148.4 }];
+  // the check date (Dec 14, a Monday) or the day the money landed (Dec 10) both mean Nov 30 - Dec 6
+  for (const pay of [null, { freq: 'weekly', startDay: 1, payDay: 4 }]) {
+    assert.equal(C.stubPeriod('2026-12-14', pay, 1).from, '2026-11-30');
+    assert.equal(C.stubPeriod('2026-12-10', pay, 1).from, '2026-11-30');
+  }
+  const x = C.extraPay(stubs, shifts, [job], 1);
+  near(x.stubs.b.extra, 30, 0.02); near(x.stubs.c.extra, 40, 0.02);
+  near(x.average.j, 35, 0.02);
+  const r = C.deductionRate(stubs), kept = list => C.addExtra(C.summarize(list, r), C.extraFor(list, shifts, x, [job], 1), r).onCheckKept;
+  near(kept([shifts[0]]), 612.8, 0.02);  // what really landed
+  near(kept([shifts[1]]), 593.6, 0.02);
+  near(kept(shifts.slice(2)), C.round2((900 + 35) * (1 - r)), 0.5); // no stub yet: the average, once for the week
+  near(C.extraFor([shifts[2]], shifts, x, [job], 1), 17.5, 0.02);          // half the week's shifts, half the extra
+  // a missing shift isn't extra pay
+  const miss = C.extraPay(stubs, [sh('2026-12-04', 300, 18)], [job], 1);
+  assert.equal(miss.stubs.b.ok, false); assert.deepEqual(miss.average, {});
+  assert.equal(C.extraFor(shifts, shifts, miss, [job], 1), 0);
+});
+
+test('a saved shift with a mistyped year is judged by the day it was saved', () => {
+  const saved = '2026-12-06T18:00:00.000Z';
+  assert.equal(C.fixSavedYear({ date: '2020-12-05', createdAt: saved }), '2026-12-05');
+  assert.equal(C.fixSavedYear({ date: '2026-12-05', createdAt: saved }), '2026-12-05');
+  assert.equal(C.fixSavedYear({ date: '2025-12-05', createdAt: saved }), '2025-12-05');
+  assert.equal(C.fixSavedYear({ date: '2020-12-05' }), '2020-12-05');
+});
+
 // ── budget app connection ──
 const B = require('../js/budget.js');
 

@@ -346,6 +346,81 @@
     return { recent, old, status, text };
   }
 
+  // ── extra pay on the paystub that isn't hours or tips ──
+  /**
+   * Oregon restaurants owe extra pay when they change your schedule (stub lines "OR Full Rate" and "OR Half
+   * Rate"). It's never on a clock-out slip, so checks come out higher than the logged shifts. Each paystub's
+   * gross is compared with the shifts of the period it paid for; what's left over is the extra.
+   */
+  const EXTRA_MAX = 0.1; // more than 10% over (or 1.5% under) the logged shifts: a shift or date is wrong, not extra pay
+
+  /** The pay period a shift's day is in: the job's schedule, or its workweek if no schedule is set. */
+  function workPeriod(iso, pay, startDay) {
+    const p = payPeriodFor(iso, pay);
+    if (p) return p;
+    const from = weekStart(iso, startDay == null ? 1 : startDay);
+    return { from, to: addDays(from, 6), payday: null };
+  }
+  /** The period a paystub paid for. Checks can be dated a few days after the money lands. */
+  function stubPeriod(date, pay, startDay) {
+    let p = payPeriodFor(date, pay);
+    if (p) {
+      for (let i = 0; i < 6 && p.payday > date; i++) p = payPeriodFor(addDays(p.from, -1), pay);
+      return p;
+    }
+    p = workPeriod(addDays(date, -4), null, startDay);
+    return p.to > addDays(date, -4) ? workPeriod(addDays(p.from, -1), null, startDay) : p;
+  }
+  /**
+   * Compares every paystub with the shifts logged for it. jobs: payroll jobs only.
+   * Returns { stubs: { [stubId]: { from, to, logged, extra, ok } }, byPeriod: { "jobId|from": extra }, average: { [jobId]: $ per period } }.
+   */
+  function extraPay(stubs, shifts, jobs, startDay) {
+    const out = { stubs: {}, byPeriod: {}, average: {} };
+    const logged = {};
+    for (const s of shifts) {
+      const job = jobs.find(j => j.id === s.jobId);
+      if (!job) continue;
+      const p = shiftPay(s), k = job.id + '|' + workPeriod(s.date, job.pay, startDay).from;
+      logged[k] = (logged[k] || 0) + p.wages + p.declared + p.tipIn;
+    }
+    for (const stub of (stubs || []).slice().sort((a, b) => ((a.date || '') < (b.date || '') ? -1 : 1))) {
+      const gross = num(stub.gross);
+      if (!stub.date || !(gross > 0)) continue;
+      let best = null;
+      for (const job of jobs) {
+        const p = stubPeriod(stub.date, job.pay, startDay), k = job.id + '|' + p.from, sum = round2(logged[k] || 0);
+        if (!sum) continue;
+        const extra = round2(gross - sum);
+        const ok = extra <= sum * EXTRA_MAX && extra >= -sum * 0.015 && !(k in out.byPeriod);
+        if (!best || (ok && !best.ok) || (ok === best.ok && Math.abs(extra) < Math.abs(best.extra))) best = { from: p.from, to: p.to, logged: sum, extra, ok, k, jobId: job.id };
+      }
+      if (!best) continue;
+      if (best.ok) out.byPeriod[best.k] = Math.max(0, best.extra);
+      out.stubs[stub.id] = best;
+    }
+    for (const job of jobs) {
+      const seen = Object.keys(out.byPeriod).filter(k => k.startsWith(job.id + '|')).map(k => out.byPeriod[k]);
+      if (seen.length) out.average[job.id] = round2(seen.reduce((a, b) => a + b, 0) / seen.length);
+    }
+    return out;
+  }
+  /** The extra pay to expect for some of the shifts: a period's own when its stub is in, else the average, by the share of the period's shifts in the list. */
+  function extraFor(list, all, info, jobs, startDay) {
+    const key = s => { const job = jobs.find(j => j.id === s.jobId); return job && info.average[job.id] != null ? job.id + '|' + workPeriod(s.date, job.pay, startDay).from : null; };
+    const count = xs => { const n = {}; for (const s of xs) { const k = key(s); if (k) n[k] = (n[k] || 0) + 1; } return n; };
+    const part = count(list), whole = count(all);
+    let sum = 0;
+    for (const k of Object.keys(part)) sum += (k in info.byPeriod ? info.byPeriod[k] : info.average[k.split('|')[0]]) * part[k] / whole[k];
+    return round2(sum);
+  }
+  /** Adds extra pay to a summary's after-tax numbers. What was earned per hour and in total stays as logged. */
+  function addExtra(sum, extra, rate) {
+    if (!extra || sum.kept === null) return Object.assign(sum, { extra: 0 });
+    const net = round2(extra * (1 - rate));
+    return Object.assign(sum, { extra, kept: round2(sum.kept + net), onCheckKept: round2(sum.onCheckKept + net) });
+  }
+
   /** What's left of one shift after paycheck deductions (null if no rate yet). */
   function afterDeductions(shift, rate, throughPayroll) {
     if (rate === null || rate === undefined) return null;
@@ -484,6 +559,12 @@
     return iso;
   }
 
+  /** The same check for a shift already saved, judged by the day it was saved, so old shifts stay put as years go by. */
+  function fixSavedYear(shift) {
+    const at = new Date(shift.createdAt || '');
+    return isNaN(at) ? shift.date : fixSlipYear(shift.date, toISODate(at));
+  }
+
   // ── position suggestions ("TP Server") ────────────────────────────────
   /**
    * Positions you've saved before, best first: each shift counts for one, losing half its weight
@@ -540,7 +621,7 @@
   }
 
   const api = {
-    compareToSaved, banquetHome, fixSlipYear, paystubAdvice, PAYSTUBS_IDEAL, jobSuggestions, shareOf, slipTips, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
+    compareToSaved, banquetHome, fixSlipYear, paystubAdvice, PAYSTUBS_IDEAL, stubPeriod, extraPay, extraFor, addExtra, fixSavedYear, jobSuggestions, shareOf, slipTips, overlapMinutes, countedHours, splitOverlap, slipHoursOf,
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,
