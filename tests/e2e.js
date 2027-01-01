@@ -629,8 +629,8 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('.tabbar >> text=Home');
   const wkCard = (await page.textContent('#sum-week')).replace(/\s+/g, ' ');
   assert.equal(await page.locator('#paychecks').count(), 0, 'no paychecks card on Home');
-  if (per.cur.from <= per.today) assert.match(wkCard, /\$230\.00\s*on paychecks\s*SPAG\s*\$194\.00\s*Quantum\s*\$36\.00 \+ \$40\.00 cash Total\s*\$270\.00/);
-  assert.match(wkCard, /Checks after tax ≈\s*\$[\d.]+\s*SPAG\s*\$[\d.]+\s*Quantum\s*\$[\d.]+\s*You keep/);
+  if (per.cur.from <= per.today) assert.match(wkCard, /\$230\.00\s*on paychecks \+ \$40\.00 cash Total\s*\$270\.00/);
+  assert.doesNotMatch(wkCard, /SPAG|Quantum/, 'each job\'s paycheck is on Stats only');
   await page.screenshot({ path: path.join(OUT, '28-home-paychecks.png'), fullPage: true });
   // Stats: the paycheck total, then each job's; one job picked: just that job's
   await page.click('.tabbar >> text=Stats');

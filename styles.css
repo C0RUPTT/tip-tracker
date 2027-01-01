@@ -250,8 +250,6 @@ label.inline-money > .money-box input { width: 110px; }
 .muted { color: var(--muted); }
 .plus-cash { font-size: 17px; font-weight: 600; margin: 2px 0 4px; }
 .plus-cash span { color: var(--muted); font-weight: normal; font-size: 14px; }
-.kv.job-line { font-size: 13px; padding-left: 8px; gap: 8px; }
-.kv.job-line span { min-width: 0; overflow-wrap: anywhere; }
 .kv.total-line { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
 .kv.total-line b { font-size: 16px; }
 .pay-schedule { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; gap: 8px; }

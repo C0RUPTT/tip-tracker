@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, Budget = self.TipBudget, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.15.0';
+  const APP_VERSION = '1.15.1';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -70,18 +70,15 @@
 
   // ── home ────────────────────────────────────────────────────────────────
   /** A week or month on Home: what the paychecks pay, then the cash you already have, so neither is inflated. */
-  function sumCard(title, list, r, sub) {
-    const s = totals(list, r), byJob = jobTotals(list, r);
-    const perJob = key => byJob.map(j => `<div class="kv job-line"><span>${esc(j.name)}</span><b>${C.money(j.t[key])}</b></div>`).join('');
+  function sumCard(title, s, sub) {
     return `<h3>${title}${sub ? ` <small>${sub}</small>` : ''}</h3>
       <div class="big-num">${C.money(s.onCheck)}</div><div class="small muted">on paychecks</div>
-      ${perJob('onCheck')}
       <div class="plus-cash">+ ${C.money(s.cash)} <span>cash</span></div>
       <div class="kv total-line"><span>Total</span><b>${C.money(s.total)}</b></div>
       <div class="kv"><span>Hours</span><b>${s.hours ? C.formatHoursLong(s.hours) : '0'}</b></div>
       <div class="kv"><span>Per hour</span><b>${s.effectiveHourly === null ? '—' : C.money(s.effectiveHourly)}</b></div>
       ${s.extra ? `<div class="kv"><span>Extra pay ≈</span><b>${C.money(s.extra)}</b></div>` : ''}
-      ${s.kept !== null ? `<div class="kv"><span>Checks after tax ≈</span><b>${C.money(s.onCheckKept)}</b></div>${perJob('onCheckKept')}<div class="kv kept"><span>You keep ≈</span><b>${C.money(s.kept)}</b></div>` : ''}`;
+      ${s.kept !== null ? `<div class="kv"><span>Checks after tax ≈</span><b>${C.money(s.onCheckKept)}</b></div><div class="kv kept"><span>You keep ≈</span><b>${C.money(s.kept)}</b></div>` : ''}`;
   }
   function shiftRow(s) {
     const p = C.shiftPay(s);
@@ -94,8 +91,8 @@
   function renderHomeTotals() {
     const all = Store.all(), wk = C.weekStart(today(), weekStartDay()), mo = today().slice(0, 7), r = rate();
     const wkEnd = C.addDays(wk, 6);
-    $('#sum-week').innerHTML = sumCard('This week', all.filter(s => s.date >= wk && s.date <= wkEnd), r, `${prettyDate(wk)} – ${prettyDate(wkEnd)}`);
-    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], all.filter(s => s.date.startsWith(mo)), r);
+    $('#sum-week').innerHTML = sumCard('This week', totals(all.filter(s => s.date >= wk && s.date <= wkEnd), r), `${prettyDate(wk)} – ${prettyDate(wkEnd)}`);
+    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], totals(all.filter(s => s.date.startsWith(mo)), r));
   }
 
   // ── pay schedules: each job's pay periods and paydays (job.pay, see payPeriodFor in calc.js) ──
