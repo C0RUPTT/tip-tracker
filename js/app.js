@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, Budget = self.TipBudget, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.14.0';
+  const APP_VERSION = '1.15.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -43,6 +43,12 @@
   function totals(list, r = rate()) {
     return C.addExtra(C.summarize(list, r, isTaxed), C.extraFor(list, Store.all(), extraInfo(), payrollJobs(), weekStartDay()), r);
   }
+  /** With more than one job: each job's own totals for these shifts (they're separate paychecks), in the Settings order. */
+  function jobTotals(list, r = rate()) {
+    if (!multiJob()) return [];
+    return Store.jobs().map(job => ({ job, shifts: list.filter(s => jobOf(s).id === job.id) }))
+      .filter(x => x.shifts.length).map(x => ({ name: x.job.name, t: totals(x.shifts, r) }));
+  }
   function toast(msg) {
     const t = $('#toast'); t.textContent = msg; t.hidden = false;
     clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), Math.max(2600, msg.length * 55));
@@ -64,15 +70,18 @@
 
   // ── home ────────────────────────────────────────────────────────────────
   /** A week or month on Home: what the paychecks pay, then the cash you already have, so neither is inflated. */
-  function sumCard(title, s, sub) {
+  function sumCard(title, list, r, sub) {
+    const s = totals(list, r), byJob = jobTotals(list, r);
+    const perJob = key => byJob.map(j => `<div class="kv job-line"><span>${esc(j.name)}</span><b>${C.money(j.t[key])}</b></div>`).join('');
     return `<h3>${title}${sub ? ` <small>${sub}</small>` : ''}</h3>
       <div class="big-num">${C.money(s.onCheck)}</div><div class="small muted">on paychecks</div>
+      ${perJob('onCheck')}
       <div class="plus-cash">+ ${C.money(s.cash)} <span>cash</span></div>
       <div class="kv total-line"><span>Total</span><b>${C.money(s.total)}</b></div>
       <div class="kv"><span>Hours</span><b>${s.hours ? C.formatHoursLong(s.hours) : '0'}</b></div>
       <div class="kv"><span>Per hour</span><b>${s.effectiveHourly === null ? '—' : C.money(s.effectiveHourly)}</b></div>
       ${s.extra ? `<div class="kv"><span>Extra pay ≈</span><b>${C.money(s.extra)}</b></div>` : ''}
-      ${s.kept !== null ? `<div class="kv"><span>Checks after tax ≈</span><b>${C.money(s.onCheckKept)}</b></div><div class="kv kept"><span>You keep ≈</span><b>${C.money(s.kept)}</b></div>` : ''}`;
+      ${s.kept !== null ? `<div class="kv"><span>Checks after tax ≈</span><b>${C.money(s.onCheckKept)}</b></div>${perJob('onCheckKept')}<div class="kv kept"><span>You keep ≈</span><b>${C.money(s.kept)}</b></div>` : ''}`;
   }
   function shiftRow(s) {
     const p = C.shiftPay(s);
@@ -85,8 +94,8 @@
   function renderHomeTotals() {
     const all = Store.all(), wk = C.weekStart(today(), weekStartDay()), mo = today().slice(0, 7), r = rate();
     const wkEnd = C.addDays(wk, 6);
-    $('#sum-week').innerHTML = sumCard('This week', totals(all.filter(s => s.date >= wk && s.date <= wkEnd), r), `${prettyDate(wk)} – ${prettyDate(wkEnd)}`);
-    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], totals(all.filter(s => s.date.startsWith(mo)), r));
+    $('#sum-week').innerHTML = sumCard('This week', all.filter(s => s.date >= wk && s.date <= wkEnd), r, `${prettyDate(wk)} – ${prettyDate(wkEnd)}`);
+    $('#sum-month').innerHTML = sumCard(MONTHS[new Date().getMonth()], all.filter(s => s.date.startsWith(mo)), r);
   }
 
   // ── pay schedules: each job's pay periods and paydays (job.pay, see payPeriodFor in calc.js) ──
@@ -930,12 +939,16 @@
     const info = deductionInfo();
     const t = totals(list, info.rate);
     const row = (label, v, cls = '') => `<div class="kv ${cls}"><span>${label}</span><b>${v}</b></div>`;
+    const byJob = stats.job === 'all' ? jobTotals(list, info.rate) : [];
+    const perJob = key => byJob.map(j => row(esc(j.name), C.money(j.t[key]), 'sub')).join('');
     $('#totals').innerHTML = !list.length ? '<p class="hint">No shifts in this period.</p>' : `
       <h3>Totals</h3><div class="big-num">${C.money(t.total)}</div><p class="hint small">total pay (wages + tips) from ${t.count} ${t.count === 1 ? 'shift' : 'shifts'}</p>
       ${row('On paychecks <small>(wages + Declared Tips' + (t.tipIn ? ' + tip in' : '') + ')</small>', C.money(t.onCheck))}
+      ${perJob('onCheck')}
       ${row('+ Cash tips <small>(already in hand)</small>', C.money(t.cash))}
       ${t.extra ? row('+ Extra on your checks ≈ <small>(schedule-change pay, from your paystubs)</small>', C.money(t.extra)) : ''}
       ${row('Paychecks after taxes ≈', C.money(t.onCheckKept))}
+      ${perJob('onCheckKept')}
       ${row('You keep after taxes ≈', C.money(t.kept), 'kept')}
       ${row('Pay per hour', t.effectiveHourly === null ? '—' : C.money(t.effectiveHourly))}
       ${row('Hours worked', C.formatHoursLong(t.hours))}

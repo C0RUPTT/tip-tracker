@@ -629,8 +629,19 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('.tabbar >> text=Home');
   const wkCard = (await page.textContent('#sum-week')).replace(/\s+/g, ' ');
   assert.equal(await page.locator('#paychecks').count(), 0, 'no paychecks card on Home');
-  if (per.cur.from <= per.today) assert.match(wkCard, /\$230\.00\s*on paychecks \+ \$40\.00 cash Total\s*\$270\.00/);
+  if (per.cur.from <= per.today) assert.match(wkCard, /\$230\.00\s*on paychecks\s*SPAG\s*\$194\.00\s*Quantum\s*\$36\.00 \+ \$40\.00 cash Total\s*\$270\.00/);
+  assert.match(wkCard, /Checks after tax ≈\s*\$[\d.]+\s*SPAG\s*\$[\d.]+\s*Quantum\s*\$[\d.]+\s*You keep/);
   await page.screenshot({ path: path.join(OUT, '28-home-paychecks.png'), fullPage: true });
+  // Stats: the paycheck total, then each job's; one job picked: just that job's
+  await page.click('.tabbar >> text=Stats');
+  await page.click('#period [data-period=week]');
+  const statText = async () => (await page.textContent('#totals')).replace(/\s+/g, ' ');
+  assert.match(await statText(), /On paychecks [^$]*\$230\.00\s*SPAG\s*\$194\.00\s*Quantum\s*\$36\.00/);
+  await page.screenshot({ path: path.join(OUT, '29-stats-paychecks.png'), fullPage: true });
+  await page.selectOption('#job-filter', spag);
+  assert.match(await statText(), /On paychecks [^$]*\$194\.00\s*\+ Cash/);
+  await page.selectOption('#job-filter', 'all');
+  await page.click('.tabbar >> text=Home');
   // the shift's payday is on its detail
   const prevId = await page.evaluate(([a, d]) => Store.all().find(s => s.jobId === a && s.date === d).id, [spag, per.prev.to]);
   await page.click(`#recent .shift-row[data-id="${prevId}"]`);
