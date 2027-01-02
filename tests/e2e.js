@@ -14,7 +14,7 @@ const C2 = n => Math.round(n * 100) / 100;
 const TipCalcHM = h => Math.floor(Math.round(h * 60) / 60) + ':' + String(Math.round(h * 60) % 60).padStart(2, '0');
 
 const URL_ = process.env.APP_URL || 'http://localhost:8765/';
-const OUT = path.join(__dirname, 'screenshots');
+const OUT = process.env.SHOTS || path.join(__dirname, 'screenshots');
 fs.mkdirSync(OUT, { recursive: true });
 
 const SLIP_HTML = `<html><body style="margin:0;background:#8a8f8c;display:flex;justify-content:center;padding:40px">
@@ -190,7 +190,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await selectDay('2026-11-29');
   summary = await page.textContent('#month-summary');
   assert.match(summary, /Sun 11\/29 · \$204\.25 · 8h 19m · \$24\.56\/hr/);
-  assert.match(summary, /Tips \$186\.54 · Wages \$17\.71/);
+  assert.match(summary, /Keep ≈ \$[\d.]+$/); assert.doesNotMatch(summary, /Tips|Wages|Real/, 'no drive filled in yet: no real hourly');
   assert.ok((await page.$eval('#month-summary', e => e.getBoundingClientRect().height)) < 70, 'the day breakdown stays small');
   assert.match(await page.textContent('[data-day="2026-11-29"]'), /\$204/);
   await page.screenshot({ path: path.join(OUT, '6-calendar.png'), fullPage: true });
@@ -527,7 +527,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('.tabbar >> text=Calendar');
   while ((await page.textContent('#month-label')) !== 'December 2026') await page.click('[data-action=next-month]');
   await selectDay('2026-12-05');
-  assert.match(await page.textContent('#month-summary'), /Sat 12\/5 · \$247\.45 · 7h 46m · \$31\.86\/hr[\s\S]*Tips \$116\.97/);
+  assert.match(await page.textContent('#month-summary'), /Sat 12\/5 · \$247\.45 · 7h 46m · \$31\.86\/hr[\s\S]*Keep ≈/);
   const rows = await page.$$eval('#day-shifts .shift-row', els => els.map(e => e.textContent.replace(/\s+/g, ' ')));
   assert.equal(rows.length, 3, 'both regular shifts and the banquet show on Saturday');
   assert.ok(rows.some(r => /Banquet ÷2/.test(r) && /\$59\.69/.test(r)));
@@ -676,15 +676,68 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   assert.match(await page.textContent('#expect-result'), /Slow[\s\S]*Typical[\s\S]*Good[\s\S]*From your last 7 Friday dinner shifts/);
   await page.screenshot({ path: path.join(OUT, '31-stats-real-hourly.png'), fullPage: true });
   await page.evaluate(() => { const b = document.createElement('button'); b.dataset.id = 'rd'; document.body.append(b); b.click(); b.remove(); });
-  const real = async () => (await page.textContent('#detail .real-box')).replace(/\s+/g, ' ');
+  const real = async () => (await page.textContent('#detail .page.on .real-box')).replace(/\s+/g, ' ');
   assert.match(await real(), /this day, 2 shifts.*2 round trips.*2h between shifts\. Went home\?/);
-  await page.locator('#detail .real-box').scrollIntoViewIfNeeded();
+  await page.locator('#detail .page.on .real-box').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(OUT, '32-went-home.png') });
-  await page.click('#detail .went-home >> text=No');
+  await page.click('#detail .page.on .went-home >> text=No');
   assert.match(await real(), /9h paid \+ 1h 10m unpaid \(driving 40m, getting ready 30m\)/, 'the gap is your own time');
   assert.equal(await page.evaluate(() => Store.get('rd').wentHome), false);
   assert.ok((await statText()).includes('Gas to work (1 round trip)' + gas1), 'Stats follows the answer');
   await page.keyboard.press('Escape');
+
+  // ── a day with two shifts: open the day, swipe between them ──
+  await page.evaluate(() => TipApp.show('calendar'));
+  await page.selectOption('#month-jump', '2026-10');
+  await page.click('#cal [data-day="2026-10-02"]');
+  assert.match(await page.textContent('#day-shifts .shift-row'), /4h/, 'the earlier shift is listed first');
+  const daySum = await page.textContent('#month-summary');
+  assert.match(daySum, /Keep ≈ \$[\d.]+ · Real ≈ \$[\d.]+\/hr/);
+  assert.ok((await page.$eval('#month-summary', e => e.getBoundingClientRect().height)) < 70, 'still two lines');
+  await page.screenshot({ path: path.join(OUT, '34-open-day.png') });
+  await page.click('#day-label .open-day');
+  const inView = () => page.evaluate(() => {
+    const p = document.querySelector('#detail .pages'), left = p.getBoundingClientRect().left;
+    const seen = [...p.children].filter(c => Math.abs(c.getBoundingClientRect().left - left) < 2).map(c => c.dataset.shift);
+    return [...seen, document.querySelector('#detail .page.on').dataset.shift, document.querySelector('#detail .day-tabs .active').dataset.page].join();
+  });
+  const waitView = async id => {
+    const want = [id, id, id].join();
+    for (let i = 0; i < 40 && (await inView()) !== want; i++) await page.waitForTimeout(50);
+    assert.equal(await inView(), want);
+  };
+  await waitView('rl');
+  assert.ok(daySum.includes(await page.textContent('#detail .page.on .real-box b')), 'same real hourly on the day and the shift');
+  await page.screenshot({ path: path.join(OUT, '35-day-pages.png') });
+  const cdp = await ctx.newCDPSession(page);
+  const swipe = async dx => {
+    const from = dx < 0 ? 320 : 60, touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === null ? [] : [{ x, y: 350 }] });
+    await touch('touchStart', from);
+    for (let k = 1; k <= 10; k++) { await touch('touchMove', from + dx * k / 10); await page.waitForTimeout(16); }
+    await touch('touchEnd', null);
+  };
+  await swipe(-220); await waitView('rd');
+  await swipe(220); await waitView('rl');
+  await page.click('#detail .day-tabs button:last-child'); await waitView('rd');
+  // the answer re-draws the pages and stays on this one
+  await page.click('#detail .page.on .went-home >> text=Yes'); await waitView('rd');
+  assert.ok((await page.textContent('#month-summary')).includes(await page.textContent('#detail .page.on .real-box b')), 'the day summary follows the answer');
+  // Delete and Edit are for the shift in view (Delete: answered No here)
+  const asked = await page.evaluate(() => {
+    const real = window.confirm; let text = '';
+    window.confirm = t => { text = t; return false; };
+    document.querySelector('#detail [data-action=delete]').click();
+    window.confirm = real;
+    return text;
+  });
+  assert.match(asked, /Fri 10\/2, 5:00 PM/);
+  await page.keyboard.press('Escape');
+  // tapping the second shift opens on it
+  await page.click('#day-shifts li:nth-child(2) .shift-row'); await waitView('rd');
+  await page.click('#detail [data-action=edit]');
+  assert.equal(await page.inputValue('#form-slip [name=timeIn]'), '17:00');
+  await page.click('#cancel-btn');
+  await page.click('.tabbar >> text=Stats');
 
   // ── short or long shifts ──
   const byLen = async () => (await page.textContent('#by-length')).replace(/\s+/g, ' ');

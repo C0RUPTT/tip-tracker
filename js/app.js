@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, R = self.TipReal, Budget = self.TipBudget, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.17.1';
+  const APP_VERSION = '1.18.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -610,8 +610,9 @@
     if (current === 'add' && (!id || id === wiz.draft.id)) wiz.draft.wentHome = home;
     else { const m = Store.get(id); if (!m) return; Store.upsert(Object.assign({}, m, { wentHome: home })); }
     if (current === 'add') return renderReview();
-    $('#detail-body').innerHTML = breakdownHTML(Store.get(detailId));
+    renderDetail();
     if (current === 'charts') renderCharts();
+    if (current === 'calendar') renderCalendar(); // the day's real hourly is up there too
   }
 
   function breakdownHTML(s) {
@@ -882,7 +883,7 @@
   $('#month-jump').addEventListener('change', e => { calMonth = e.target.value; calDay = null; renderCalendar(); });
   /**
    * Above the calendar. No day picked: one line for the month. A day tapped: a small two-line
-   * breakdown of that day (total, hours, per hour; then tips, wages, kept). Tap again or ✕: month.
+   * breakdown of that day (total, hours, per hour; then what you keep and the real hourly). Tap again or ✕: month.
    */
   function renderCalSummary(inMonth) {
     const box = $('#month-summary');
@@ -898,14 +899,16 @@
     }
     const close = '<button class="cs-close" data-action="cal-month" aria-label="Show the whole month">✕</button>';
     if (!list.length) { box.innerHTML = `<div class="cs-top"><span><b>${prettyDate(calDay)}</b> · no shift saved</span>${close}</div>`; return; }
-    box.innerHTML = `<div class="cs-top"><span><b>${prettyDate(calDay)}</b> · <b>${C.money(sum.total)}</b> · ${C.formatHoursLong(sum.hours)} · <b>${perHour}</b></span>${close}</div>
-      <div class="cs-sub">Tips ${C.money(sum.tips)} · Wages ${C.money(sum.wages)}${sum.kept !== null ? ` · Keep ≈ <b class="kept">${C.money(sum.kept)}</b>` : ''}</div>`;
+    // only when every job worked that day has its drive filled in
+    const real = list.every(s => R.isSetUp(jobOf(s))) ? R.realPay(list, Store.jobs(), car(), sum.kept).hourly : null;
+    box.innerHTML = `<div data-action="open-day"><div class="cs-top"><span><b>${prettyDate(calDay)}</b> · <b>${C.money(sum.total)}</b> · ${C.formatHoursLong(sum.hours)} · <b>${perHour}</b></span>${close}</div>
+      <div class="cs-sub">${[sum.kept !== null && `Keep ≈ <b class="kept">${C.money(sum.kept)}</b>`, real !== null && `Real ≈ <b>${C.money(real)}/hr</b>`].filter(Boolean).join(' · ')}</div></div>`;
   }
 
   function renderDay() {
     const [y, m] = calMonth.split('-').map(Number);
-    const ds = Store.all().filter(s => (calDay ? s.date === calDay : s.date.startsWith(calMonth)));
-    $('#day-label').textContent = calDay ? prettyDate(calDay, true) : `All shifts in ${MONTHS[m - 1]}`;
+    const ds = calDay ? dayShifts(calDay) : Store.all().filter(s => s.date.startsWith(calMonth));
+    $('#day-label').innerHTML = `<span>${calDay ? prettyDate(calDay, true) : `All shifts in ${MONTHS[m - 1]}`}</span>${calDay && ds.length > 1 ? `<button class="open-day" data-action="open-day">Open all ${ds.length} ›</button>` : ''}`;
     $('#day-shifts').innerHTML = ds.length ? ds.map(shiftRow).join('') : `<li class="empty">${calDay ? 'No shift saved for this day.' : 'No shifts this month.'}</li>`;
   }
 
@@ -1286,20 +1289,49 @@
   function openDetail(id) {
     const s = Store.get(id); if (!s) return;
     detailId = id;
-    $('#detail-body').innerHTML = breakdownHTML(s);
     const dlg = $('#detail');
+    renderDetail();
     if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    dlg.scrollTop = 0;
+    toPage(dayShifts(s.date).findIndex(x => x.id === id)); // needs the dialog open: a closed one has no width
+  }
+  /** A day's shifts, earliest first (no time in: last). */
+  const dayShifts = date => Store.all().filter(s => s.date === date).sort((a, b) => (a.timeIn || '99').localeCompare(b.timeIn || '99'));
+  /** The open shift, with the day's other shifts on pages beside it: swipe, or tap a tab. detailId = the page in view. */
+  function renderDetail() {
+    const list = dayShifts(Store.get(detailId).date), body = $('#detail-body'), old = $('.pages', body), left = old ? old.scrollLeft : 0;
+    const tab = s => `<button type="button" role="tab" data-page="${esc(s.id)}">${s.banquet ? 'Banquet' : s.timeIn ? prettyTime(s.timeIn) : 'Shift'}<small>${C.money(C.shiftPay(s).total)}</small></button>`;
+    body.innerHTML = (list.length > 1 ? `<div class="seg day-tabs" role="tablist" aria-label="Shifts this day">${list.map(tab).join('')}</div>` : '') +
+      `<div class="pages">${list.map(s => `<div class="page" data-shift="${esc(s.id)}">${breakdownHTML(s)}</div>`).join('')}</div>`;
+    const pages = $('.pages', body);
+    pages.scrollLeft = left;
+    pages.addEventListener('scroll', () => {
+      const page = pages.children[Math.round(pages.scrollLeft / (pages.clientWidth || 1))];
+      if (page && page.dataset.shift !== detailId) { detailId = page.dataset.shift; markPage(); }
+    }, { passive: true });
+    markPage();
+  }
+  /** "Fri 10/2, 5:00 PM, $234.00": so it's clear which shift Delete means. */
+  const shiftName = s => [prettyDate(s.date), prettyTime(s.timeIn), C.money(C.shiftPay(s).total)].filter(Boolean).join(', ');
+  function markPage() {
+    for (const p of $$('#detail .page')) p.classList.toggle('on', p.dataset.shift === detailId);
+    for (const b of $$('#detail [data-page]')) { b.classList.toggle('active', b.dataset.page === detailId); b.setAttribute('aria-selected', b.dataset.page === detailId); }
+  }
+  function toPage(i, smooth) {
+    const pages = $('#detail .pages');
+    pages.scrollTo({ left: Math.max(0, i) * pages.clientWidth, behavior: smooth ? 'smooth' : 'instant' });
   }
   function closeDetail() { const d = $('#detail'); if (d.close) d.close(); else d.removeAttribute('open'); }
 
   // ── one click handler for everything ───────────────────────────────────
   document.addEventListener('click', async e => {
-    const t = e.target.closest('[data-action],[data-view],[data-day],[data-id],[data-goto],[data-period],[data-pick-job]');
+    const t = e.target.closest('[data-action],[data-view],[data-day],[data-id],[data-goto],[data-period],[data-pick-job],[data-page]');
     if (!t) return;
     if (t.dataset.goto) { e.preventDefault(); return show(t.dataset.goto); }
     if (t.dataset.view) return show(t.dataset.view);
     if (t.dataset.day) { calDay = calDay === t.dataset.day ? null : t.dataset.day; return renderCalendar(); } // tap again: whole month
     if (t.dataset.id) return openDetail(t.dataset.id);
+    if (t.dataset.page) return toPage($$('#detail [data-page]').indexOf(t), true);
     if (t.dataset.period) { stats.period = t.dataset.period; stats.anchor = today(); return renderCharts(); }
     if (t.dataset.pickJob) {
       const job = Store.job(t.dataset.pickJob);
@@ -1316,6 +1348,7 @@
       case 'cash-zero': fCash.cashTips.value = '0'; return fCash.requestSubmit ? fCash.requestSubmit() : fCash.dispatchEvent(new Event('submit', { cancelable: true }));
       case 'save': return save();
       case 'ot-auto': wiz.draft.otManual = false; return prepareOvertime();
+      case 'open-day': return openDetail(dayShifts(calDay)[0].id);
       case 'cal-month': calDay = null; return renderCalendar();
       case 'prev-month': case 'next-month': {
         const [y, m] = calMonth.split('-').map(Number);
@@ -1345,7 +1378,7 @@
       case 'close': return closeDetail();
       case 'edit': { closeDetail(); return startAdd(Store.get(detailId)); }
       case 'delete':
-        if (confirm('Delete this shift? This cannot be undone.')) { const gone = Store.get(detailId); Store.remove(detailId); if (gone) { recalcOverlaps(gone.date); recalcOvertime(gone.jobId); } closeDetail(); show(current); toast('Shift deleted'); }
+        if (confirm(`Delete this shift (${shiftName(Store.get(detailId))})? This cannot be undone.`)) { const gone = Store.get(detailId); Store.remove(detailId); if (gone) { recalcOverlaps(gone.date); recalcOvertime(gone.jobId); } closeDetail(); show(current); toast('Shift deleted'); }
         return;
       case 'backup':
         if (await shareOrDownload('tip-tracker-backup-' + today() + '.json', 'application/json', Store.exportJSON())) {
