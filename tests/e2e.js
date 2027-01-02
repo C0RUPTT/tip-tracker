@@ -87,6 +87,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   const browser = await chromium.launch();
   const slip = await makeSlip(browser);
   const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+  await ctx.clock.setFixedTime(new Date('2026-12-10T12:00:00')); // the slips are from Nov-Dec 2026, so "this month" must be too
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -646,6 +647,43 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   const prevId = await page.evaluate(([a, d]) => Store.all().find(s => s.jobId === a && s.date === d).id, [spag, per.prev.to]);
   await page.click(`#recent .shift-row[data-id="${prevId}"]`);
   assert.match((await page.textContent('#detail-body')).replace(/\s+/g, ' '), new RegExp('Payday\\s*Thu \\d+/\\d+ \\(pay period Mon \\d+/\\d+ – Sun \\d+/\\d+\\)'));
+  await page.keyboard.press('Escape');
+
+  // ── real hourly: drive + car in Settings, "went home?" on a double, Stats, picking up a shift ──
+  await page.click('.tabbar >> text=Settings');
+  const setBox = async (sel, v) => { await page.fill(sel, v); await page.dispatchEvent(sel, 'change'); };
+  await setBox('[data-car=mpg]', '30');
+  assert.match(await page.textContent('#car-hint'), /¢ of gas a mile, at about \$\d\.\d\d a gallon/);
+  const gas1 = await page.evaluate(() => TipCalc.money(12 / 30 * TipGas.priceOn('2026-10-02'))), gas2 = await page.evaluate(() => TipCalc.money(24 / 30 * TipGas.priceOn('2026-10-02')));
+  await setBox(`[data-job="${spag}"][data-trip=miles]`, '6');
+  await setBox(`[data-job="${spag}"][data-trip=readyMin]`, '30');
+  await setBox(`[data-job="${spag}"][data-trip=driveMin]`, '20');
+  await page.screenshot({ path: path.join(OUT, '30-settings-drive.png'), fullPage: true });
+  await page.evaluate(job => {
+    Store.upsert({ id: 'rl', jobId: job, date: '2026-10-02', timeIn: '11:00', timeOut: '15:00', hours: 4, wage: 16.8, declaredTips: 80 });
+    Store.upsert({ id: 'rd', jobId: job, date: '2026-10-02', timeIn: '17:00', timeOut: '22:00', hours: 5, wage: 16.8, declaredTips: 150 });
+    for (let i = 1; i <= 6; i++) Store.upsert({ jobId: job, date: TipCalc.addDays('2026-10-02', -7 * i), timeIn: '17:00', timeOut: '22:00', hours: 5, wage: 16.8, declaredTips: 60 + 25 * i });
+    TipApp.show('charts');
+  }, spag);
+  await page.click('#period [data-period=custom]');
+  await page.fill('#range-from', '2026-10-02'); await page.dispatchEvent('#range-from', 'change');
+  await page.fill('#range-to', '2026-10-02'); await page.dispatchEvent('#range-to', 'change');
+  assert.match(await statText(), /Real hourly/);
+  assert.ok((await statText()).includes('Gas to work (2 round trips)' + gas2), 'gas at that month\'s price, two trips');
+  await page.click('#expect summary');
+  await page.selectOption('#expect-job', spag);
+  await page.selectOption('#expect-day', '5'); await page.selectOption('#expect-part', 'dinner');
+  assert.match(await page.textContent('#expect-result'), /Slow[\s\S]*Typical[\s\S]*Good[\s\S]*From your last 7 Friday dinner shifts/);
+  await page.screenshot({ path: path.join(OUT, '31-stats-real-hourly.png'), fullPage: true });
+  await page.evaluate(() => { const b = document.createElement('button'); b.dataset.id = 'rd'; document.body.append(b); b.click(); b.remove(); });
+  const real = async () => (await page.textContent('#detail .real-box')).replace(/\s+/g, ' ');
+  assert.match(await real(), /this day, 2 shifts.*2 round trips.*2h between shifts\. Went home\?/);
+  await page.locator('#detail .real-box').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(OUT, '32-went-home.png') });
+  await page.click('#detail .went-home >> text=No');
+  assert.match(await real(), /waiting between shifts 2h/);
+  assert.equal(await page.evaluate(() => Store.get('rd').wentHome), false);
+  assert.ok((await statText()).includes('Gas to work (1 round trip)' + gas1), 'Stats follows the answer');
   await page.keyboard.press('Escape');
 
   // ── offline: service worker ──

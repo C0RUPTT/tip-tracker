@@ -4,7 +4,7 @@
  * Each person uses their own iPhone, so each person's data is separate and private.
  * Photos are never saved; only the numbers you confirm.
  *
- * Jobs: settings.jobs = [{ id, name, wage, payroll, pay }]. pay = the pay schedule (see payPeriodFor in calc.js). Every shift has a jobId.
+ * Jobs: settings.jobs = [{ id, name, wage, payroll, pay }]. pay = the pay schedule (see payPeriodFor in calc.js), trip = the drive and getting ready (see real.js). Every shift has a jobId.
  * `payroll: false` = paid directly (e.g. babysitting): no taxes are taken out of it.
  */
 (function (root) {
@@ -112,8 +112,12 @@
         if (p && p.id && !data.settings.paystubs.some(x => x.id === p.id)) data.settings.paystubs.push(p);
       }
       for (const j of (d.settings && d.settings.jobs) || []) {
-        if (j && j.id && !data.settings.jobs.some(x => x.id === j.id)) data.settings.jobs.push(j);
+        if (!j || !j.id) continue;
+        const mine = data.settings.jobs.find(x => x.id === j.id);
+        if (!mine) data.settings.jobs.push(j);
+        else if (!mine.trip && j.trip) mine.trip = j.trip;
       }
+      if (d.settings && d.settings.car && !data.settings.car) data.settings.car = d.settings.car;
       migrate(data);
       save();
       return { added, updated };

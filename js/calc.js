@@ -625,7 +625,7 @@
     round2, num, parseHours, autoColonHours, formatHoursSpoken, formatHM, formatHoursLong, money,
     declaredFrom, checkDeclared, shiftPay, shiftFlags,
     deductionRate, afterDeductions, keepFrom, percent,
-    parseISODate, toISODate, weekStart, addDays, daysBetween, payPeriodFor, paychecksAround, PAY_FREQS, summarize, paidHours, overtimeFor, OT_WEEK_HOURS, OT_RATE,
+    parseISODate, toISODate, weekStart, addDays, daysBetween, payPeriodFor, paychecksAround, PAY_FREQS, summarize, paidHours, span, overtimeFor, OT_WEEK_HOURS, OT_RATE,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TipCalc = api;

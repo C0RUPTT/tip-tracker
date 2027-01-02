@@ -1,8 +1,8 @@
 /* app.js: screens and the add-a-shift flow. */
 (function () {
   'use strict';
-  const C = self.TipCalc, Budget = self.TipBudget, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.15.1';
+  const C = self.TipCalc, R = self.TipReal, Budget = self.TipBudget, P = self.SlipParser, Store = self.Store;
+  const APP_VERSION = '1.16.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -584,6 +584,36 @@
     goStep('review');
   });
 
+  // ── real hourly (real.js): after taxes and gas, for all the time work takes ──
+  const car = () => Object.assign({}, Store.settings().car, { priceOn: self.TipGas.priceOn });
+  const mins = h => C.formatHoursLong(h);
+  /** What the unpaid time is made of: "drive 40m, getting ready 30m". */
+  const unpaidText = d => [d.drive && `driving ${mins(d.drive)}`, d.ready && `getting ready ${mins(d.ready)}`, d.breaks && `breaks ${mins(d.breaks)}`, d.waiting && `waiting between shifts ${mins(d.waiting)}`].filter(Boolean).join(', ');
+  /** A shift's real hourly. It covers that whole workday at the job, since a double shares the drive. */
+  function realHTML(s, rate) {
+    const job = jobOf(s);
+    if (!R.isSetUp(job)) return '';
+    const gone = current === 'add' && wiz.overlap && wiz.overlap.choice === 'replace' ? wiz.overlap.ids : [];
+    const day = Store.all().filter(x => x.date === s.date && x.jobId === s.jobId && x.id !== s.id && !gone.includes(x.id)).concat(s);
+    const d = R.realPay(day, [job], car(), C.summarize(day, rate, isTaxed).kept);
+    if (d.hourly === null) return '';
+    const n = day.filter(x => !x.banquet).length;
+    const asks = R.gapsBetween(day).filter(g => g.ask).map(g => {
+      const btn = (home, text) => `<button type="button" data-action="went-home" data-homeid="${esc(g.shift.id || '')}" data-home="${home ? 1 : 0}" aria-pressed="${g.home === home}" class="${g.home === home ? 'active' : ''}">${text}</button>`;
+      return `<div class="went-home"><span>${mins(g.minutes / 60)} between shifts. Went home?</span><div class="seg">${btn(true, 'Yes')}${btn(false, 'No')}</div></div>`;
+    }).join('');
+    return `<div class="real-box"><div class="kv"><span>Real hourly ≈${n > 1 ? ` <small>(this day, ${n} shifts)</small>` : ''}</span><b>${C.money(d.hourly)}</b></div>
+      <p class="hint small">${C.money(d.kept)} kept${d.gas ? ` − ${C.money(d.gas)} gas` : ''}${d.trips > 1 ? ` (${d.trips} round trips)` : ''} ÷ ${mins(d.paid + d.unpaid)}: ${mins(d.paid)} paid${d.unpaid ? ` + ${mins(d.unpaid)} unpaid (${unpaidText(d)})` : ''}.</p>${asks}</div>`;
+  }
+  /** Yes/No tapped: saved on the later shift, which may be the one being added right now. */
+  function setWentHome(id, home) {
+    if (current === 'add' && (!id || id === wiz.draft.id)) wiz.draft.wentHome = home;
+    else { const m = Store.get(id); if (!m) return; Store.upsert(Object.assign({}, m, { wentHome: home })); }
+    if (current === 'add') return renderReview();
+    $('#detail-body').innerHTML = breakdownHTML(Store.get(detailId));
+    if (current === 'charts') renderCharts();
+  }
+
   function breakdownHTML(s) {
     const p = C.shiftPay(s);
     const flags = C.shiftFlags(s);
@@ -614,7 +644,7 @@
         <tr class="kept"><td>= You keep (estimate)</td><td>${C.money(a.kept)}</td></tr>
         <tr><td>Kept per hour</td><td>${a.keptHourly === null ? '—' : C.money(a.keptHourly)}</td></tr>` : ''}
       </table>
-
+      ${realHTML(s, info.rate)}
       ${flags.map(f => `<p class="notice warn">⚠️ ${esc(f)}</p>`).join('')}
       <div class="kv"><span>Date</span><b>${prettyDate(s.date, true)}</b></div>
       <div class="kv"><span>Job</span><b>${esc(job.name)}</b></div>
@@ -948,6 +978,7 @@
       ${perJob('onCheckKept')}
       ${row('You keep after taxes ≈', C.money(t.kept), 'kept')}
       ${row('Pay per hour', t.effectiveHourly === null ? '—' : C.money(t.effectiveHourly))}
+      ${realRows(list, info.rate, row)}
       ${row('Hours worked', C.formatHoursLong(t.hours))}
       ${t.otHours ? row('Overtime hours (paid 1.5×)', C.formatHoursLong(t.otHours)) : ''}
       ${row('Wages', C.money(t.wages))}
@@ -958,8 +989,47 @@
       ${row('Cash tips', C.money(t.cash), 'sub')}
       ${t.tipIn ? row('Tip in', C.money(t.tipIn), 'sub') : ''}
       ${t.sales ? row('Sales', C.money(t.sales)) : ''}`;
+    renderExpect();
     self.TipCharts.render($('#charts'), list, statsTimeline(range, list));
   }
+  /** Real hourly on Stats, for the jobs whose drive is filled in. */
+  function realRows(list, r, row) {
+    const jobs = Store.jobs().filter(R.isSetUp), names = Array.from(new Set(list.map(s => jobOf(s).id)));
+    const real = xs => R.realPay(xs, jobs, car(), totals(xs, r).kept);
+    const on = jobs.filter(j => names.includes(j.id));
+    if (!on.length) return '<p class="hint small">Want your real hourly, with taxes, gas and unpaid time counted? <a href="#" data-goto="settings">Add your drive to a job</a>.</p>';
+    const d = real(list.filter(s => on.some(j => j.id === s.jobId)));
+    if (d.hourly === null) return '';
+    const only = on.length < names.length ? `; ${on.map(j => esc(j.name)).join(', ')} only` : '';
+    return row(`Real hourly ≈ <small>(after taxes and gas, unpaid time counted${only})</small>`, C.money(d.hourly), 'kept') +
+      (on.length > 1 ? on.map(j => ({ j, x: real(list.filter(s => s.jobId === j.id)) })).filter(o => o.x.hourly !== null).map(o => row(esc(o.j.name), C.money(o.x.hourly), 'sub')).join('') : '') +
+      row(`Unpaid time <small>(${unpaidText(d) || 'none'})</small>`, mins(d.unpaid), 'sub') +
+      (d.gas ? row(`Gas to work <small>(${d.trips} round ${d.trips === 1 ? 'trip' : 'trips'})</small>`, C.money(d.gas), 'sub') : '');
+  }
+
+  // ── "Should I pick up a shift?": slow / typical / good, from past shifts like it ──
+  function renderExpect() {
+    const jobs = Store.jobs(), sel = $('#expect-job'), was = sel.value;
+    sel.innerHTML = jobs.map(j => `<option value="${esc(j.id)}">${esc(j.name)}</option>`).join('');
+    sel.value = jobs.some(j => j.id === was) ? was : Store.defaultJob().id;
+    $('#expect-job-wrap').hidden = jobs.length < 2;
+    const job = Store.job(sel.value), day = $('#expect-day').value, part = $('#expect-part').value, raw = $('#expect-hours').value.trim();
+    const box = $('#expect-result'), typed = raw ? C.parseHours(raw) : null;
+    if (raw && !(typed > 0 && typed <= 24)) { box.innerHTML = '<p class="error">Enter hours like 5 or 5:30.</p>'; return; }
+    const e = R.expect(Store.all(), job, car(), rate(), { day: day === '' ? null : Number(day), part, hours: typed });
+    $('#expect-hours').placeholder = e.hours ? C.formatHM(e.hours) : '5:00';
+    if (e.status === 'hours') { box.innerHTML = `<p class="hint">No ${esc(job.name)} shifts logged yet. Type the hours to see what it pays.</p>`; return; }
+    if (e.status === 'few') { box.innerHTML = `<p class="hint">Needs at least ${R.ENOUGH} ${esc(job.name)} shifts to give a fair range. You have ${e.count}.</p>`; return; }
+    const g = e.group, label = [g.day === null ? '' : WEEKDAY_LONG[g.day], g.part || ''].filter(Boolean).join(' ');
+    const wider = (day !== '' && g.day === null) || (part && !g.part);
+    const set = R.isSetUp(job), names = { slow: 'Slow', typical: e.range ? 'Typical' : 'Pays', good: 'Good' };
+    box.innerHTML = `<div class="expect-row${e.rows.length === 1 ? ' one' : ''}">${e.rows.map(x => `<div class="${x.key}"><small>${names[x.key]}</small><b>${C.money(x.hourly)}<i>/hr</i></b><small>keep ${C.money(x.kept, { whole: true })}</small></div>`).join('')}</div>
+      <p class="hint small">${set ? 'Real hourly: after taxes and gas, with your unpaid time counted' : 'After taxes'}, for ${mins(e.hours)}. ${e.range
+        ? `From your last ${e.count} ${esc(label ? label + ' shifts' : 'shifts')}${wider ? ' (not enough shifts exactly like this one yet)' : ''}. About 1 in 5 pays less than “slow” and 1 in 5 more than “good”.`
+        : 'This job pays by the hour, so there\'s no range.'}${set ? '' : ` <a href="#" data-goto="settings">Add your drive</a> to count that too.`}</p>`;
+  }
+  for (const id of ['#expect-job', '#expect-day', '#expect-part']) $(id).addEventListener('change', renderExpect);
+  $('#expect-hours').addEventListener('input', renderExpect);
   $('#week-start').addEventListener('change', e => {
     Store.setSetting('weekStartDay', Number(e.target.value));
     for (const j of Store.jobs()) recalcOvertime(j.id);
@@ -973,6 +1043,7 @@
   function renderSettings() {
     const st = Store.settings();
     renderJobs();
+    renderCar();
     $('#week-start').value = String(weekStartDay());
     const n = Store.all().length;
     $('#backup-status').textContent = `${n} ${n === 1 ? 'shift' : 'shifts'} saved on this phone. ` +
@@ -1009,10 +1080,34 @@
           <label>Wage <span class="money-box">$<input type="text" inputmode="decimal" data-job="${esc(j.id)}" data-field="wage" value="${wageText(j.wage)}" placeholder="16.80"></span></label></div>
         <label class="check-row"><input type="checkbox" data-job="${esc(j.id)}" data-field="payroll" ${j.payroll !== false ? 'checked' : ''}> Paid through payroll (taxes taken out)</label>
         ${payScheduleHTML(j)}
+        ${tripHTML(j)}
         <div class="job-foot"><span>${n} ${n === 1 ? 'shift' : 'shifts'}</span>${jobs.length > 1 && n === 0 ? `<button data-action="del-job" data-jobid="${esc(j.id)}">Remove</button>` : ''}</div>
       </li>`;
     }).join('');
   }
+
+  /** The drive and getting ready, for the real hourly. Fields carry data-trip="<key>". */
+  function tripHTML(j) {
+    const t = j.trip || {}, box = (key, text, ph) => `<label>${text}<input type="text" inputmode="decimal" data-job="${esc(j.id)}" data-trip="${key}" value="${t[key] == null ? '' : esc(t[key])}" placeholder="${ph}" autocomplete="off"></label>`;
+    return `<div class="trip"><b>Getting to work <small>(for your real hourly)</small></b><div class="trip-row">
+      ${box('driveMin', 'Drive one way <small>(min)</small>', '20')}${box('miles', 'Miles one way', '8')}${box('readyMin', 'Getting ready <small>(min)</small>', '30')}</div></div>`;
+  }
+  function renderCar() {
+    const c = car(), each = R.gasPerMile(c, today());
+    for (const el of $$('[data-car]')) el.value = c[el.dataset.car] == null ? '' : c[el.dataset.car];
+    $('#car-hint').textContent = each ? `About ${(each * 100).toFixed(1)}¢ of gas a mile, at about ${C.money(c.priceOn(today()))} a gallon. Each shift uses the West Coast average (without California) for its month.` : 'Fill this in to count gas. The gas price is filled in for you.';
+  }
+  document.addEventListener('change', e => {
+    const el = e.target, trip = el.dataset && el.dataset.trip, carKey = el.dataset && el.dataset.car;
+    if (!trip && !carKey) return;
+    const old = trip ? Store.job(el.dataset.job).trip || {} : Store.settings().car || {}, key = trip || carKey;
+    const v = C.num(el.value);
+    if (el.value.trim() && (v === null || v < 0 || v > 600 || (key === 'mpg' && v === 0))) { toast('That number doesn\'t look right'); el.value = old[key] == null ? '' : old[key]; return; }
+    const next = Object.assign({}, old, { [key]: v });
+    if (trip) Store.upsertJob({ id: el.dataset.job, trip: next }); else Store.setSetting('car', next);
+    renderCar();
+    toast(trip && v !== null && next.driveMin == null ? 'Saved. Add your drive minutes too (0 if none) to see your real hourly.' : 'Saved');
+  });
 
   /** The "when do you get paid" part of a job in Settings. Fields carry data-pay="<key>". */
   function payScheduleHTML(j) {
@@ -1225,6 +1320,7 @@
       case 'del-job':
         if (confirm('Remove this job?')) { Store.removeJob(t.dataset.jobid); renderJobs(); }
         return;
+      case 'went-home': return setWentHome(t.dataset.homeid, t.dataset.home === '1');
       case 'close': return closeDetail();
       case 'edit': { closeDetail(); return startAdd(Store.get(detailId)); }
       case 'delete':
