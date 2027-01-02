@@ -4,7 +4,7 @@
 const VERSION = 'tt-1.16.0';
 const SHELL = [
   './', './styles.css', './manifest.webmanifest',
-  './js/calc.js', './js/real.js', './js/tax.js', './js/parser.js', './js/store.js', './js/ocr.js', './js/charts.js', './js/budget.js', './js/app.js',
+  './js/calc.js', './js/gas.js', './js/real.js', './js/tax.js', './js/parser.js', './js/store.js', './js/ocr.js', './js/charts.js', './js/budget.js', './js/app.js',
   './icons/icon-192.png', './icons/apple-touch-icon.png',
 ];
 

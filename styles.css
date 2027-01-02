@@ -278,7 +278,6 @@ label.inline-money > .money-box input { width: 110px; }
 .trip-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; align-items: end; }
 .trip-row label { font-size: 13px; margin: 6px 0 0; }
 #car-card { margin-top: 12px; }
-#car-card .grid2 { align-items: end; }
 #expect { margin-top: 14px; }
 #expect summary { cursor: pointer; }
 #expect select { display: block; width: 100%; margin-top: 4px; min-height: 46px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); padding: 6px 10px; }

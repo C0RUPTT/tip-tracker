@@ -12,7 +12,7 @@
  *   - a banquet checkout adds its money but no time and no trip
  *
  * job.trip     = { driveMin, miles, readyMin }   one way, one way, per workday
- * settings.car = { mpg, gasPrice }
+ * car          = { mpg, priceOn(date) }        priceOn = gas price that month (gas.js)
  */
 (function (root) {
   'use strict';
@@ -24,7 +24,7 @@
 
   const pos = v => Math.max(0, C.num(v) || 0);
   const isSetUp = job => !!(job && job.trip && C.num(job.trip.driveMin) !== null);
-  const gasPerMile = car => (car && pos(car.mpg) ? pos(car.gasPrice) / pos(car.mpg) : 0);
+  const gasPerMile = (car, date) => (car && pos(car.mpg) ? pos(car.priceOn(date)) / pos(car.mpg) : 0);
 
   /** Gaps between one day's shifts for one job: [{ shift (the later one), minutes, ask, home }]. */
   function gapsBetween(shifts) {
@@ -51,7 +51,7 @@
     const waiting = gaps.filter(g => !g.home).reduce((t, g) => t + g.minutes, 0) / 60;
     const drive = trips * 2 * pos(trip.driveMin) / 60;
     const ready = own.length ? pos(trip.readyMin) / 60 : 0;
-    return { trips, gaps, paid, breaks, waiting, drive, ready, unpaid: breaks + waiting + drive + ready, gas: trips * 2 * pos(trip.miles) * gasPerMile(car) };
+    return { trips, gaps, paid, breaks, waiting, drive, ready, unpaid: breaks + waiting + drive + ready, gas: trips * 2 * pos(trip.miles) * gasPerMile(car, shifts[0].date) };
   }
 
   const perHour = (kept, gas, hours) => (hours > 0 ? C.round2((kept - gas) / hours) : null);

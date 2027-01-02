@@ -585,7 +585,7 @@
   });
 
   // ── real hourly (real.js): after taxes and gas, for all the time work takes ──
-  const car = () => Store.settings().car || {};
+  const car = () => Object.assign({}, Store.settings().car, { priceOn: self.TipGas.priceOn });
   const mins = h => C.formatHoursLong(h);
   /** What the unpaid time is made of: "drive 40m, getting ready 30m". */
   const unpaidText = d => [d.drive && `driving ${mins(d.drive)}`, d.ready && `getting ready ${mins(d.ready)}`, d.breaks && `breaks ${mins(d.breaks)}`, d.waiting && `waiting between shifts ${mins(d.waiting)}`].filter(Boolean).join(', ');
@@ -1093,14 +1093,14 @@
       ${box('driveMin', 'Drive one way <small>(min)</small>', '20')}${box('miles', 'Miles one way', '8')}${box('readyMin', 'Getting ready <small>(min)</small>', '30')}</div></div>`;
   }
   function renderCar() {
-    const c = car(), each = R.gasPerMile(c);
+    const c = car(), each = R.gasPerMile(c, today());
     for (const el of $$('[data-car]')) el.value = c[el.dataset.car] == null ? '' : c[el.dataset.car];
-    $('#car-hint').textContent = each ? `About ${(each * 100).toFixed(1)}¢ of gas a mile. Update the price when it changes a lot.` : 'Fill in both to count gas. Without them only your time is counted.';
+    $('#car-hint').textContent = each ? `About ${(each * 100).toFixed(1)}¢ of gas a mile, at about ${C.money(c.priceOn(today()))} a gallon. Each shift uses the West Coast average (without California) for its month.` : 'Fill this in to count gas. The gas price is filled in for you.';
   }
   document.addEventListener('change', e => {
     const el = e.target, trip = el.dataset && el.dataset.trip, carKey = el.dataset && el.dataset.car;
     if (!trip && !carKey) return;
-    const old = trip ? Store.job(el.dataset.job).trip || {} : car(), key = trip || carKey;
+    const old = trip ? Store.job(el.dataset.job).trip || {} : Store.settings().car || {}, key = trip || carKey;
     const v = C.num(el.value);
     if (el.value.trim() && (v === null || v < 0 || v > 600 || (key === 'mpg' && v === 0))) { toast('That number doesn\'t look right'); el.value = old[key] == null ? '' : old[key]; return; }
     const next = Object.assign({}, old, { [key]: v });

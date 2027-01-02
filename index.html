@@ -185,10 +185,7 @@
       <button class="btn" data-action="add-job">+ Add a job</button>
       <div class="card" id="car-card">
         <h3>Your car <small>(for the gas in your real hourly)</small></h3>
-        <div class="grid2">
-          <label>Miles per gallon <input type="text" inputmode="decimal" data-car="mpg" placeholder="30" autocomplete="off"></label>
-          <label>Gas price <small>($ a gallon)</small><input type="text" inputmode="decimal" data-car="gasPrice" placeholder="3.80" autocomplete="off"></label>
-        </div>
+        <label>Miles per gallon <input type="text" inputmode="decimal" data-car="mpg" placeholder="30" autocomplete="off"></label>
         <p class="hint small" id="car-hint"></p>
       </div>
       <label class="week-start">Your workweek starts on
@@ -264,6 +261,7 @@
   <div id="job-chips" class="chip-bar" hidden role="listbox" aria-label="Positions you've used"></div>
 
   <script src="js/calc.js"></script>
+  <script src="js/gas.js"></script>
   <script src="js/real.js"></script>
   <script src="js/tax.js"></script>
   <script src="js/parser.js"></script>

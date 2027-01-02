@@ -7,7 +7,7 @@ A restaurant tip and pay tracker for iPhone, added to the home screen from Safar
 - **Slip parsing:** done in `js/parser.js`. To support a different layout or fix a label OCR keeps misreading, add a regex to `SLIP_FIELDS`.
 - **Jobs:** each job has its own wage and a "paid through payroll" switch (off = no taxes taken out, e.g. babysitting). Shifts can have an unpaid break, overtime (1.5x / 2x) and "tip in".
 - **Paychecks:** each job can have a pay schedule (Settings → Jobs → "When do you get paid?"): every week, every 2 weeks, twice a month or once a month, and which day is payday (`payPeriodFor` in `js/calc.js`). Each shift's detail shows its payday and pay period. The week and month cards on Home split pay into what's on the paychecks (wages + Declared Tips + tip in) + cash tips = total, so cash doesn't inflate the paycheck number. With more than one job, Stats shows the paycheck total and each job's own paycheck under it, before and after taxes. "This week" and the Stats week follow the workweek start day.
-- **Real hourly:** (kept after taxes − gas) ÷ (paid hours + driving, getting ready, unpaid breaks, waiting between shifts), in `js/real.js`. Each job has its drive, miles and getting-ready time; the car has MPG and a gas price (Settings). It's worked out per workday, so a double counts getting ready once. A gap of an hour or more between shifts counts as going home (one more round trip); the shift's detail asks, and "No" counts the gap as unpaid time instead (`wentHome` on the later shift). Shown next to the normal hourly on a shift and on Stats, not on the calendar.
+- **Real hourly:** (kept after taxes − gas) ÷ (paid hours + driving, getting ready, unpaid breaks, waiting between shifts), in `js/real.js`. Each job has its drive, miles and getting-ready time; the car has its MPG (Settings). Gas prices are built in by month (`js/gas.js`; **add new months now and then**), so each shift uses its own month's price. It's worked out per workday, so a double counts getting ready once. A gap of an hour or more between shifts counts as going home (one more round trip); the shift's detail asks, and "No" counts the gap as unpaid time instead (`wentHome` on the later shift). Shown next to the normal hourly on a shift and on Stats, not on the calendar.
 - **Should I pick up a shift? (Stats):** slow / typical / good (20th, 50th and 80th percentile of the last 20 shifts like it) from your own history. Fewer than 5 like it: a wider group is used and it says so. Lunch = time in before 3 PM. A job that never had tips shows its wage, no range.
 - **Stats tab:** totals for a week, month, year or custom range, filterable by job, plus simple charts for that period.
 - **Several slips at once:** pick several photos; they're read in order in the background and reviewed one by one.
@@ -30,6 +30,7 @@ A restaurant tip and pay tracker for iPhone, added to the home screen from Safar
 ```
 index.html  styles.css  manifest.webmanifest  sw.js (offline cache; bump VERSION when publishing changes)
 js/calc.js       pay math
+js/gas.js        gas price by month (EIA, West Coast except California)
 js/real.js       real hourly (drive, gas, unpaid time) and what a shift usually pays
 js/tax.js        tax estimate without a paystub (Oregon, single; yearly tables)
 js/parser.js     OCR text -> slip fields (edit SLIP_FIELDS to adjust)

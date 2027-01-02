@@ -652,8 +652,9 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   // ── real hourly: drive + car in Settings, "went home?" on a double, Stats, picking up a shift ──
   await page.click('.tabbar >> text=Settings');
   const setBox = async (sel, v) => { await page.fill(sel, v); await page.dispatchEvent(sel, 'change'); };
-  await setBox('[data-car=mpg]', '30'); await setBox('[data-car=gasPrice]', '3.75');
-  assert.match(await page.textContent('#car-hint'), /12\.5¢/);
+  await setBox('[data-car=mpg]', '30');
+  assert.match(await page.textContent('#car-hint'), /¢ of gas a mile, at about \$\d\.\d\d a gallon/);
+  const gas1 = await page.evaluate(() => TipCalc.money(12 / 30 * TipGas.priceOn('2026-10-02'))), gas2 = await page.evaluate(() => TipCalc.money(24 / 30 * TipGas.priceOn('2026-10-02')));
   await setBox(`[data-job="${spag}"][data-trip=miles]`, '6');
   await setBox(`[data-job="${spag}"][data-trip=readyMin]`, '30');
   await setBox(`[data-job="${spag}"][data-trip=driveMin]`, '20');
@@ -667,7 +668,8 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('#period [data-period=custom]');
   await page.fill('#range-from', '2026-10-02'); await page.dispatchEvent('#range-from', 'change');
   await page.fill('#range-to', '2026-10-02'); await page.dispatchEvent('#range-to', 'change');
-  assert.match(await statText(), /Real hourly[\s\S]*Gas to work \(2 round trips\)\s*\$3\.00/);
+  assert.match(await statText(), /Real hourly/);
+  assert.ok((await statText()).includes('Gas to work (2 round trips)' + gas2), 'gas at that month\'s price, two trips');
   await page.click('#expect summary');
   await page.selectOption('#expect-job', spag);
   await page.selectOption('#expect-day', '5'); await page.selectOption('#expect-part', 'dinner');
@@ -681,7 +683,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('#detail .went-home >> text=No');
   assert.match(await real(), /waiting between shifts 2h/);
   assert.equal(await page.evaluate(() => Store.get('rd').wentHome), false);
-  assert.match(await statText(), /Gas to work \(1 round trip\)\s*\$1\.50/, 'Stats follows the answer');
+  assert.ok((await statText()).includes('Gas to work (1 round trip)' + gas1), 'Stats follows the answer');
   await page.keyboard.press('Escape');
 
   // ── offline: service worker ──

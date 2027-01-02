@@ -757,7 +757,7 @@ test('hours above the week total that cannot be repaired are flagged on both fie
 // ── real hourly (real.js) ──
 const R = require('../js/real.js');
 const spagJob = { id: 'r', wage: 16, payroll: true, trip: { driveMin: 20, miles: 6, readyMin: 30 } };
-const myCar = { mpg: 30, gasPrice: 3.75 };   // 12.5 cents a mile, $1.50 a round trip
+const myCar = { mpg: 30, priceOn: () => 3.75 };   // 12.5 cents a mile, $1.50 a round trip
 const lunch = { id: 'l', jobId: 'r', date: '2026-12-31', timeIn: '11:00', timeOut: '15:00', hours: 4 };
 const dinner = { id: 'd', jobId: 'r', date: '2026-12-31', timeIn: '17:00', timeOut: '22:00', hours: 5 };
 
@@ -812,4 +812,15 @@ test('what to expect: an hourly job has one number; short shifts pay less for yo
   const e = R.expect([], job, null, 0.1, { hours: 8 });
   assert.equal(e.rows.length, 1); assert.equal(e.rows[0].kept, 144); assert.equal(e.rows[0].hourly, 16);
   assert.equal(R.expect([], job, null, 0.1, { hours: 3 }).rows[0].hourly, 13.5);
+});
+
+test('gas price: the shift\'s own month, else the latest month before it', () => {
+  const G = require('../js/gas.js'), months = Object.keys(G.GAS_PRICES).sort(), last = G.GAS_PRICES[months[months.length - 1]];
+  for (const m of months) { assert.match(m, /^\d{4}-(0[1-9]|1[0-2])$/); assert.ok(G.GAS_PRICES[m] > 1.5 && G.GAS_PRICES[m] < 9); }
+  assert.equal(G.priceOn('2026-05-20'), G.GAS_PRICES['2026-05']);
+  assert.equal(G.priceOn('2099-01-01'), last);
+  assert.equal(G.priceOn(), last);
+  assert.equal(G.priceOn('2000-01-01'), G.GAS_PRICES[months[0]]);
+  const may = R.workday([Object.assign({}, lunch, { date: '2026-05-20' })], spagJob, { mpg: 30, priceOn: G.priceOn });
+  near(may.gas, 12 / 30 * G.GAS_PRICES['2026-05'], 1e-9);
 });
