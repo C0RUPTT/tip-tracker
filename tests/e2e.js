@@ -686,6 +686,18 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   assert.ok((await statText()).includes('Gas to work (1 round trip)' + gas1), 'Stats follows the answer');
   await page.keyboard.press('Escape');
 
+  // ── short or long shifts ──
+  const byLen = async () => (await page.textContent('#by-length')).replace(/\s+/g, ' ');
+  assert.match(await byLen(), /at SPAG.*Not enough yet to compare/);
+  await page.evaluate(job => {
+    for (let i = 1; i <= 5; i++) Store.upsert({ jobId: job, date: TipCalc.addDays('2026-09-29', -7 * i), timeIn: '17:00', timeOut: '20:00', hours: 3, wage: 16.8, declaredTips: 20 });
+    TipApp.show('charts');
+  }, spag);
+  assert.match(await byLen(), /Days under 4 hours pay you about \$[\d.]+ an hour less than days of 4 to 6 hours\./);
+  await page.selectOption('#expect-day', ''); await page.fill('#expect-hours', '3');
+  assert.match(await page.textContent('#expect-result'), /From your last 5 dinner shifts under 4 hours\./);
+  await page.locator('#by-length').screenshot({ path: path.join(OUT, '33-short-or-long.png') });
+
   // ── offline: service worker ──
   await page.reload();
   await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 });
