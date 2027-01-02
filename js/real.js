@@ -2,12 +2,12 @@
  * real.js: "real hourly", what work pays for ALL the time it takes (pure functions, no DOM).
  *
  *   Real hourly = (what you keep after taxes - gas) / (paid hours + unpaid time)
- *   Unpaid time = driving + getting ready + unpaid breaks + waiting around between two shifts
+ *   Unpaid time = driving + getting ready + unpaid breaks
  *
  * Worked out per workday and job, not per shift, so a double doesn't pay for the drive twice:
  *   - one round trip and getting ready once, however many shifts that day
- *   - a gap of GAP_HOME minutes or more between shifts = you went home: one more round trip, and the
- *     gap is your own time. Stayed instead: no drive, but the gap counts. Your answer is saved on
+ *   - the gap between two shifts is your own time, home or not (eating, a nap, your phone): never counted
+ *   - a gap of GAP_HOME minutes or more = you went home: one more round trip. Your answer is saved on
  *     the later shift (wentHome: true | false); without one the length of the gap decides.
  *   - a banquet checkout adds its money but no time and no trip
  *
@@ -48,10 +48,9 @@
     const trips = own.length ? 1 + gaps.filter(g => g.home).length : 0;
     const paid = own.reduce((t, s) => t + C.paidHours(s), 0);
     const breaks = own.reduce((t, s) => t + pos(s.hours) - C.paidHours(s), 0);
-    const waiting = gaps.filter(g => !g.home).reduce((t, g) => t + g.minutes, 0) / 60;
     const drive = trips * 2 * pos(trip.driveMin) / 60;
     const ready = own.length ? pos(trip.readyMin) / 60 : 0;
-    return { trips, gaps, paid, breaks, waiting, drive, ready, unpaid: breaks + waiting + drive + ready, gas: trips * 2 * pos(trip.miles) * gasPerMile(car, shifts[0].date) };
+    return { trips, gaps, paid, breaks, drive, ready, unpaid: breaks + drive + ready, gas: trips * 2 * pos(trip.miles) * gasPerMile(car, shifts[0].date) };
   }
 
   const perHour = (kept, gas, hours) => (hours > 0 ? C.round2((kept - gas) / hours) : null);
@@ -60,7 +59,7 @@
   function realPay(shifts, jobs, car, kept) {
     const days = {};
     for (const s of shifts) (days[s.date + '|' + s.jobId] = days[s.date + '|' + s.jobId] || []).push(s);
-    const t = { trips: 0, paid: 0, breaks: 0, waiting: 0, drive: 0, ready: 0, unpaid: 0, gas: 0 };
+    const t = { trips: 0, paid: 0, breaks: 0, drive: 0, ready: 0, unpaid: 0, gas: 0 };
     for (const list of Object.values(days)) {
       const d = workday(list, jobs.find(j => j.id === list[0].jobId) || {}, car);
       for (const k of Object.keys(t)) t[k] += d[k];

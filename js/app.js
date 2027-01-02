@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, R = self.TipReal, Budget = self.TipBudget, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.17.0';
+  const APP_VERSION = '1.17.1';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -588,7 +588,7 @@
   const car = () => Object.assign({}, Store.settings().car, { priceOn: self.TipGas.priceOn });
   const mins = h => C.formatHoursLong(h);
   /** What the unpaid time is made of: "drive 40m, getting ready 30m". */
-  const unpaidText = d => [d.drive && `driving ${mins(d.drive)}`, d.ready && `getting ready ${mins(d.ready)}`, d.breaks && `breaks ${mins(d.breaks)}`, d.waiting && `waiting between shifts ${mins(d.waiting)}`].filter(Boolean).join(', ');
+  const unpaidText = d => [d.drive && `driving ${mins(d.drive)}`, d.ready && `getting ready ${mins(d.ready)}`, d.breaks && `breaks ${mins(d.breaks)}`].filter(Boolean).join(', ');
   /** A shift's real hourly. It covers that whole workday at the job, since a double shares the drive. */
   function realHTML(s, rate) {
     const job = jobOf(s);

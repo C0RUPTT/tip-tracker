@@ -681,7 +681,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.locator('#detail .real-box').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(OUT, '32-went-home.png') });
   await page.click('#detail .went-home >> text=No');
-  assert.match(await real(), /waiting between shifts 2h/);
+  assert.match(await real(), /9h paid \+ 1h 10m unpaid \(driving 40m, getting ready 30m\)/, 'the gap is your own time');
   assert.equal(await page.evaluate(() => Store.get('rd').wentHome), false);
   assert.ok((await statText()).includes('Gas to work (1 round trip)' + gas1), 'Stats follows the answer');
   await page.keyboard.press('Escape');
