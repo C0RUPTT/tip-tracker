@@ -162,6 +162,18 @@
       </div>
       <label class="job-filter">Job <select id="job-filter"></select></label>
       <div id="totals" class="card"></div>
+      <details class="card" id="expect"><summary><b>Should I pick up a shift?</b></summary>
+        <p class="hint small">What a shift like it usually pays you, from your own past shifts.</p>
+        <label id="expect-job-wrap">Job <select id="expect-job"></select></label>
+        <div class="grid2">
+          <label>Day <select id="expect-day">
+            <option value="">Any day</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
+            <option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
+          <label>Shift <select id="expect-part"><option value="">Any time</option><option value="lunch">Lunch</option><option value="dinner">Dinner</option></select></label>
+        </div>
+        <label>Hours <small>(empty = your usual length)</small><input type="text" id="expect-hours" inputmode="decimal" autocomplete="off"></label>
+        <div id="expect-result"></div>
+      </details>
       <div id="charts"></div>
     </section>
 
@@ -171,6 +183,14 @@
       <p class="hint">Each job has its own hourly wage. New shifts start with the job you used last; you can switch it when adding a shift.</p>
       <ul id="job-list" class="job-list"></ul>
       <button class="btn" data-action="add-job">+ Add a job</button>
+      <div class="card" id="car-card">
+        <h3>Your car <small>(for the gas in your real hourly)</small></h3>
+        <div class="grid2">
+          <label>Miles per gallon <input type="text" inputmode="decimal" data-car="mpg" placeholder="30" autocomplete="off"></label>
+          <label>Gas price <small>($ a gallon)</small><input type="text" inputmode="decimal" data-car="gasPrice" placeholder="3.80" autocomplete="off"></label>
+        </div>
+        <p class="hint small" id="car-hint"></p>
+      </div>
       <label class="week-start">Your workweek starts on
         <select id="week-start">
           <option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option>
@@ -244,6 +264,7 @@
   <div id="job-chips" class="chip-bar" hidden role="listbox" aria-label="Positions you've used"></div>
 
   <script src="js/calc.js"></script>
+  <script src="js/real.js"></script>
   <script src="js/tax.js"></script>
   <script src="js/parser.js"></script>
   <script src="js/store.js"></script>

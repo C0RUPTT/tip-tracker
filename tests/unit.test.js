@@ -753,3 +753,63 @@ test('hours above the week total that cannot be repaired are flagged on both fie
   const [p] = P.parseShifts(slipWith('T~ e nn', '09:40', '08:47'));
   assert.equal(p.found.hoursShift, 'check'); assert.equal(p.found.hoursWeek, 'check');
 });
+
+// ── real hourly (real.js) ──
+const R = require('../js/real.js');
+const spagJob = { id: 'r', wage: 16, payroll: true, trip: { driveMin: 20, miles: 6, readyMin: 30 } };
+const myCar = { mpg: 30, gasPrice: 3.75 };   // 12.5 cents a mile, $1.50 a round trip
+const lunch = { id: 'l', jobId: 'r', date: '2026-12-31', timeIn: '11:00', timeOut: '15:00', hours: 4 };
+const dinner = { id: 'd', jobId: 'r', date: '2026-12-31', timeIn: '17:00', timeOut: '22:00', hours: 5 };
+
+test('real hourly: one shift', () => {
+  const d = R.realPay([Object.assign({}, lunch, { breakMinutes: 30 })], [spagJob], myCar, 100);
+  assert.equal(d.trips, 1);
+  assert.equal(d.gas, 1.5);
+  near(d.unpaid, 0.5 + 40 / 60 + 0.5, 1e-9);          // break + drive + getting ready
+  assert.equal(d.hourly, C.round2(98.5 / (3.5 + 0.5 + 40 / 60 + 0.5)));
+});
+
+test('real hourly: a double goes home by default, one more trip, ready once, the gap is your own time', () => {
+  const d = R.workday([dinner, lunch], spagJob, myCar);
+  assert.equal(d.trips, 2);
+  assert.equal(d.gas, 3);
+  near(d.unpaid, 80 / 60 + 0.5, 1e-9);
+  const stayed = R.workday([Object.assign({}, dinner, { wentHome: false }), lunch], spagJob, myCar);
+  assert.equal(stayed.trips, 1);
+  near(stayed.unpaid, 40 / 60 + 0.5 + 2, 1e-9);        // the 2 hour gap counts
+});
+
+test('real hourly: the hour rule, overlaps, missing times, banquets', () => {
+  const at = t => Object.assign({}, dinner, { timeIn: t });
+  assert.equal(R.workday([lunch, at('16:00')], spagJob, myCar).trips, 2);   // exactly an hour
+  const short = R.workday([lunch, at('15:59')], spagJob, myCar);
+  assert.equal(short.trips, 1); near(short.waiting, 59 / 60, 1e-9);
+  assert.equal(R.workday([lunch, at('14:00')], spagJob, myCar).gaps.length, 0);
+  assert.equal(R.workday([lunch, at(null)], spagJob, myCar).trips, 1);
+  const banquet = { id: 'b', jobId: 'r', date: lunch.date, banquet: true, hours: 0, timeIn: '18:00', timeOut: '20:00' };
+  assert.deepEqual(R.workday([lunch, banquet], spagJob, myCar).unpaid, R.workday([lunch], spagJob, myCar).unpaid);
+  // other days and other jobs each have their own trip
+  assert.equal(R.realPay([lunch, Object.assign({}, dinner, { date: '2027-01-01' })], [spagJob], myCar, 1).trips, 2);
+  // no car numbers: time only
+  assert.equal(R.workday([lunch], spagJob, null).gas, 0);
+});
+
+test('what to expect: a range from shifts like it, wider when there are too few', () => {
+  const fri = (i, tips) => ({ jobId: 'r', date: C.addDays('2026-12-25', -7 * i), timeIn: '17:00', hours: 5, wage: 0, declaredTips: tips });
+  const fridays = [50, 100, 150, 200, 250].map((t, i) => fri(i, t));
+  const e = R.expect(fridays, spagJob, myCar, 0, { day: 5, part: 'dinner', hours: null });
+  assert.equal(e.status, 'ok'); assert.equal(e.hours, 5);
+  assert.deepEqual(e.rows.map(x => x.kept), [90, 150, 210]);
+  near(e.rows[1].hourly, (150 - 1.5) / (5 + 40 / 60 + 0.5), 0.005);
+  const mon = R.expect(fridays, spagJob, myCar, 0, { day: 1, part: 'dinner' });
+  assert.deepEqual(mon.group, { day: null, part: 'dinner' });
+  assert.equal(R.expect(fridays.slice(0, 3), spagJob, myCar, 0, { day: 5, part: 'dinner' }).status, 'few');
+});
+
+test('what to expect: an hourly job has one number; short shifts pay less for your time', () => {
+  const job = { id: 'q', wage: 20, payroll: true, trip: { driveMin: 30, miles: 0, readyMin: 0 } };
+  assert.equal(R.expect([], job, null, 0.1, {}).status, 'hours');
+  const e = R.expect([], job, null, 0.1, { hours: 8 });
+  assert.equal(e.rows.length, 1); assert.equal(e.rows[0].kept, 144); assert.equal(e.rows[0].hourly, 16);
+  assert.equal(R.expect([], job, null, 0.1, { hours: 3 }).rows[0].hourly, 13.5);
+});

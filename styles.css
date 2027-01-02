@@ -265,3 +265,28 @@ label.inline-money > .money-box input { width: 110px; }
 .month-jump select { position: absolute; inset: -8px; width: calc(100% + 16px); height: calc(100% + 16px); opacity: 0; font-size: 16px; }
 .stub-compare, .stub-date { display: block; margin-top: 6px; color: var(--muted); }
 .stub-date input { width: auto; }
+
+/* real hourly: on a shift, in a job's settings, and "should I pick up a shift?" */
+.real-box { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 12px; padding: 8px 12px; margin: 0 0 12px; }
+.real-box .kv { font-size: 17px; }
+.real-box .kv span, .real-box .kv b { color: var(--text); font-weight: 700; }
+.real-box .hint { margin: 2px 0 0; }
+.went-home { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 15px; }
+.went-home .seg { flex: none; }
+.went-home .seg button { min-width: 56px; min-height: 44px; }
+.trip { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 15px; }
+.trip-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; align-items: end; }
+.trip-row label { font-size: 13px; margin: 6px 0 0; }
+#car-card { margin-top: 12px; }
+#car-card .grid2 { align-items: end; }
+#expect { margin-top: 14px; }
+#expect summary { cursor: pointer; }
+#expect select { display: block; width: 100%; margin-top: 4px; min-height: 46px; font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); padding: 6px 10px; }
+.expect-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; text-align: center; }
+.expect-row.one { grid-template-columns: 1fr; }
+.expect-row > div { border: 1px solid var(--line); border-radius: 12px; padding: 8px 4px; }
+.expect-row .typical { border-color: var(--accent); background: var(--accent-soft); }
+.expect-row small, .expect-row b { display: block; }
+.expect-row b { font-size: 19px; }
+.expect-row i { font-style: normal; font-size: 12px; font-weight: 400; }
+#totals .kv b { white-space: nowrap; }
