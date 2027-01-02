@@ -802,7 +802,7 @@ test('what to expect: a range from shifts like it, wider when there are too few'
   assert.deepEqual(e.rows.map(x => x.kept), [90, 150, 210]);
   near(e.rows[1].hourly, (150 - 1.5) / (5 + 40 / 60 + 0.5), 0.005);
   const mon = R.expect(fridays, spagJob, myCar, 0, { day: 1, part: 'dinner' });
-  assert.deepEqual(mon.group, { day: null, part: 'dinner' });
+  assert.deepEqual(mon.group, { day: null, part: 'dinner', len: null });
   assert.equal(R.expect(fridays.slice(0, 3), spagJob, myCar, 0, { day: 5, part: 'dinner' }).status, 'few');
 });
 
@@ -823,4 +823,25 @@ test('gas price: the shift\'s own month, else the latest month before it', () =>
   assert.equal(G.priceOn('2000-01-01'), G.GAS_PRICES[months[0]]);
   const may = R.workday([Object.assign({}, lunch, { date: '2026-05-20' })], spagJob, { mpg: 30, priceOn: G.priceOn });
   near(may.gas, 12 / 30 * G.GAS_PRICES['2026-05'], 1e-9);
+});
+
+test('short or long: by workday, a double is one long day, 5 days needed, median not average', () => {
+  const on = (i, hours, tips, more) => Object.assign({ jobId: 'r', date: C.addDays('2026-06-01', i), hours, wage: 0, declaredTips: tips }, more);
+  const job = { id: 'r', payroll: true, trip: { driveMin: 30, miles: 0, readyMin: 0 } };   // 1 unpaid hour a day
+  const short = [40, 40, 40, 40, 400].map((t, i) => on(i, 3, t));
+  const doubles = [0, 1, 2, 3, 4].flatMap(i => [on(10 + i, 4, 50), on(10 + i, 5, 150)]);
+  const g = R.byLength(short.concat(doubles, on(20, 5, 99), on(21, 9, 999, { jobId: 'other' })), job, null, 0);
+  assert.deepEqual(g.map(x => [x.key, x.count, x.hourly]), [['short', 5, 10], ['mid', 1, null], ['long', 5, 20]]);
+  assert.deepEqual([3.99, 4, 6, 6.02].map(R.lengthOf), ['short', 'mid', 'mid', 'long']);
+});
+
+test('what to expect: hours typed in use shifts of that length, once there are enough', () => {
+  const on = (i, hours, perHour) => ({ jobId: 'r', date: C.addDays('2026-06-01', i), timeIn: '17:00', hours, wage: 0, declaredTips: hours * perHour });
+  const long = [0, 1, 2, 3, 4, 5].map(i => on(i, 7, 30)), short = [10, 11, 12, 13, 14].map(i => on(i, 3, 10));
+  const all = long.concat(short);
+  const e = R.expect(all, spagJob, null, 0, { part: 'dinner', hours: 3 });
+  assert.deepEqual([e.group.len, e.count, e.rows[1].kept], ['short', 5, 30]);
+  const few = R.expect(long.concat(short.slice(1)), spagJob, null, 0, { part: 'dinner', hours: 3 });
+  assert.deepEqual([few.group.len, few.count], [null, 10]);      // only 4 short ones: every dinner instead
+  assert.equal(R.expect(all, spagJob, null, 0, { part: 'dinner' }).group.len, null);
 });

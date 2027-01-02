@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, R = self.TipReal, Budget = self.TipBudget, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.16.0';
+  const APP_VERSION = '1.17.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -990,6 +990,7 @@
       ${t.tipIn ? row('Tip in', C.money(t.tipIn), 'sub') : ''}
       ${t.sales ? row('Sales', C.money(t.sales)) : ''}`;
     renderExpect();
+    renderByLength(info.rate);
     self.TipCharts.render($('#charts'), list, statsTimeline(range, list));
   }
   /** Real hourly on Stats, for the jobs whose drive is filled in. */
@@ -1007,6 +1008,25 @@
       (d.gas ? row(`Gas to work <small>(${d.trips} round ${d.trips === 1 ? 'trip' : 'trips'})</small>`, C.money(d.gas), 'sub') : '');
   }
 
+  /** Short or long shifts: real hourly by length, one job at a time, from every shift logged (not just this period). */
+  function renderByLength(r) {
+    const all = Store.all(), n = j => Store.shiftCount(j.id);
+    const jobs = Store.jobs().filter(j => R.isSetUp(j) && n(j) && (stats.job === 'all' || j.id === stats.job)).sort((a, b) => n(b) - n(a));
+    const box = $('#by-length'), job = jobs[0];
+    if (!job) { box.innerHTML = ''; return; }
+    const groups = R.byLength(all, job, car(), r), ready = groups.filter(g => g.hourly !== null);
+    const bars = groups.map(g => ({ label: g.label, sub: `${g.count} ${g.count === 1 ? 'day' : 'days'}${g.hourly === null ? ', need ' + R.ENOUGH : ''}`, value: g.hourly === null ? null : Math.max(0, g.hourly), text: g.hourly === null ? '' : C.money(g.hourly) }));
+    let take = `Not enough yet to compare. Each length needs at least ${R.ENOUGH} days.`;
+    if (ready.length > 1) {
+      const a = ready[0], b = ready[ready.length - 1], diff = C.round2(a.hourly - b.hourly);
+      take = Math.abs(diff) < 1 ? `Days ${a.words} and ${b.words} pay you about the same for your time.`
+        : `Days ${a.words} pay you about ${C.money(Math.abs(diff))} an hour ${diff < 0 ? 'less' : 'more'} than days ${b.words}.`;
+    }
+    box.innerHTML = `<div class="card chart"><h3>Short or long shifts</h3>
+      <p class="chart-sub">Typical real hourly${multiJob() ? ' at ' + esc(job.name) : ''}, by hours worked that day. All your shifts, not just this period; a double is one day.${jobs.length > 1 ? ' Pick a job above to see another.' : ''}</p>
+      ${self.TipCharts.barSVG(bars)}<p class="takeaway">${esc(take)}</p></div>`;
+  }
+
   // ── "Should I pick up a shift?": slow / typical / good, from past shifts like it ──
   function renderExpect() {
     const jobs = Store.jobs(), sel = $('#expect-job'), was = sel.value;
@@ -1021,11 +1041,12 @@
     if (e.status === 'hours') { box.innerHTML = `<p class="hint">No ${esc(job.name)} shifts logged yet. Type the hours to see what it pays.</p>`; return; }
     if (e.status === 'few') { box.innerHTML = `<p class="hint">Needs at least ${R.ENOUGH} ${esc(job.name)} shifts to give a fair range. You have ${e.count}.</p>`; return; }
     const g = e.group, label = [g.day === null ? '' : WEEKDAY_LONG[g.day], g.part || ''].filter(Boolean).join(' ');
-    const wider = (day !== '' && g.day === null) || (part && !g.part);
+    const len = R.LENGTHS.find(l => l.key === g.len);
+    const wider = (day !== '' && g.day === null) || (part && !g.part) || (typed && !g.len);
     const set = R.isSetUp(job), names = { slow: 'Slow', typical: e.range ? 'Typical' : 'Pays', good: 'Good' };
     box.innerHTML = `<div class="expect-row${e.rows.length === 1 ? ' one' : ''}">${e.rows.map(x => `<div class="${x.key}"><small>${names[x.key]}</small><b>${C.money(x.hourly)}<i>/hr</i></b><small>keep ${C.money(x.kept, { whole: true })}</small></div>`).join('')}</div>
       <p class="hint small">${set ? 'Real hourly: after taxes and gas, with your unpaid time counted' : 'After taxes'}, for ${mins(e.hours)}. ${e.range
-        ? `From your last ${e.count} ${esc(label ? label + ' shifts' : 'shifts')}${wider ? ' (not enough shifts exactly like this one yet)' : ''}. About 1 in 5 pays less than “slow” and 1 in 5 more than “good”.`
+        ? `From your last ${e.count} ${esc(label ? label + ' shifts' : 'shifts')}${len ? ' ' + len.words : ''}${wider ? ' (not enough shifts exactly like this one yet)' : ''}. About 1 in 5 pays less than “slow” and 1 in 5 more than “good”.`
         : 'This job pays by the hour, so there\'s no range.'}${set ? '' : ` <a href="#" data-goto="settings">Add your drive</a> to count that too.`}</p>`;
   }
   for (const id of ['#expect-job', '#expect-day', '#expect-part']) $(id).addEventListener('change', renderExpect);
