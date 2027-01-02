@@ -776,14 +776,14 @@ test('real hourly: a double goes home by default, one more trip, ready once, the
   near(d.unpaid, 80 / 60 + 0.5, 1e-9);
   const stayed = R.workday([Object.assign({}, dinner, { wentHome: false }), lunch], spagJob, myCar);
   assert.equal(stayed.trips, 1);
-  near(stayed.unpaid, 40 / 60 + 0.5 + 2, 1e-9);        // the 2 hour gap counts
+  near(stayed.unpaid, 40 / 60 + 0.5, 1e-9);            // the gap is your own time here too
 });
 
 test('real hourly: the hour rule, overlaps, missing times, banquets', () => {
   const at = t => Object.assign({}, dinner, { timeIn: t });
   assert.equal(R.workday([lunch, at('16:00')], spagJob, myCar).trips, 2);   // exactly an hour
   const short = R.workday([lunch, at('15:59')], spagJob, myCar);
-  assert.equal(short.trips, 1); near(short.waiting, 59 / 60, 1e-9);
+  assert.equal(short.trips, 1); near(short.unpaid, 40 / 60 + 0.5, 1e-9);
   assert.equal(R.workday([lunch, at('14:00')], spagJob, myCar).gaps.length, 0);
   assert.equal(R.workday([lunch, at(null)], spagJob, myCar).trips, 1);
   const banquet = { id: 'b', jobId: 'r', date: lunch.date, banquet: true, hours: 0, timeIn: '18:00', timeOut: '20:00' };
@@ -844,4 +844,12 @@ test('what to expect: hours typed in use shifts of that length, once there are e
   const few = R.expect(long.concat(short.slice(1)), spagJob, null, 0, { part: 'dinner', hours: 3 });
   assert.deepEqual([few.group.len, few.count], [null, 10]);      // only 4 short ones: every dinner instead
   assert.equal(R.expect(all, spagJob, null, 0, { part: 'dinner' }).group.len, null);
+});
+
+test('real hourly: staying between shifts pays a bit more than going home (a real double)', () => {
+  const job = { id: 'r', trip: { driveMin: 10, miles: 1, readyMin: 10 } }, c = { mpg: 2, priceOn: () => 1.035 };   // $1.035 a round trip
+  const a = { jobId: 'r', date: '2027-01-01', timeIn: '11:41', timeOut: '15:36', hours: 3 + 55 / 60 };
+  const b = { jobId: 'r', date: '2027-01-01', timeIn: '17:28', timeOut: '20:16', hours: 2.8 };
+  assert.equal(R.realPay([a, b], [job], c, 261.68).hourly, 34.39);
+  assert.equal(R.realPay([a, Object.assign({}, b, { wentHome: false })], [job], c, 261.68).hourly, 36.12);
 });
