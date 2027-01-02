@@ -295,7 +295,7 @@ label.inline-money > .money-box input { width: 110px; }
 .pages { display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; align-items: flex-start; }
 .pages::-webkit-scrollbar { display: none; }
 .page { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
-.day-tabs { position: sticky; top: 0; z-index: 2; margin: 0 0 6px; }
+.day-tabs { position: sticky; top: 0; z-index: 2; margin: 0 0 6px; box-shadow: 0 -8px 0 10px var(--surface); } /* the shadow hides what scrolls past above it */
 .day-tabs button { font-weight: 600; padding: 6px 4px; }
 .day-tabs small { display: block; }
 .day-tabs button.active small { color: inherit; }

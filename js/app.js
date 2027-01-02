@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = self.TipCalc, R = self.TipReal, Budget = self.TipBudget, P = self.SlipParser, Store = self.Store;
-  const APP_VERSION = '1.18.0';
+  const APP_VERSION = '1.19.0';
   const $ = (sel, el = document) => el.querySelector(sel);
   const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -589,21 +589,21 @@
   const mins = h => C.formatHoursLong(h);
   /** What the unpaid time is made of: "drive 40m, getting ready 30m". */
   const unpaidText = d => [d.drive && `driving ${mins(d.drive)}`, d.ready && `getting ready ${mins(d.ready)}`, d.breaks && `breaks ${mins(d.breaks)}`].filter(Boolean).join(', ');
-  /** A shift's real hourly. It covers that whole workday at the job, since a double shares the drive. */
+  /** A shift's own real hourly. On a double, what's shared that day is split (the whole day's is on the calendar). */
   function realHTML(s, rate) {
     const job = jobOf(s);
     if (!R.isSetUp(job)) return '';
     const gone = current === 'add' && wiz.overlap && wiz.overlap.choice === 'replace' ? wiz.overlap.ids : [];
     const day = Store.all().filter(x => x.date === s.date && x.jobId === s.jobId && x.id !== s.id && !gone.includes(x.id)).concat(s);
-    const d = R.realPay(day, [job], car(), C.summarize(day, rate, isTaxed).kept);
-    if (d.hourly === null) return '';
-    const n = day.filter(x => !x.banquet).length;
+    const d = R.shiftPart(s, day, job, car(), C.summarize([s], rate, isTaxed).kept);
+    if (!d || d.hourly === null) return '';
+    const split = [d.sharing > 1 && d.drive && 'the drive', d.shifts > 1 && d.ready && 'getting ready'].filter(Boolean).join(' and ');
     const asks = R.gapsBetween(day).filter(g => g.ask).map(g => {
       const btn = (home, text) => `<button type="button" data-action="went-home" data-homeid="${esc(g.shift.id || '')}" data-home="${home ? 1 : 0}" aria-pressed="${g.home === home}" class="${g.home === home ? 'active' : ''}">${text}</button>`;
       return `<div class="went-home"><span>${mins(g.minutes / 60)} between shifts. Went home?</span><div class="seg">${btn(true, 'Yes')}${btn(false, 'No')}</div></div>`;
     }).join('');
-    return `<div class="real-box"><div class="kv"><span>Real hourly ≈${n > 1 ? ` <small>(this day, ${n} shifts)</small>` : ''}</span><b>${C.money(d.hourly)}</b></div>
-      <p class="hint small">${C.money(d.kept)} kept${d.gas ? ` − ${C.money(d.gas)} gas` : ''}${d.trips > 1 ? ` (${d.trips} round trips)` : ''} ÷ ${mins(d.paid + d.unpaid)}: ${mins(d.paid)} paid${d.unpaid ? ` + ${mins(d.unpaid)} unpaid (${unpaidText(d)})` : ''}.</p>${asks}</div>`;
+    return `<div class="real-box"><div class="kv"><span>Real hourly ≈${d.shifts > 1 ? ' <small>(this shift)</small>' : ''}</span><b>${C.money(d.hourly)}</b></div>
+      <p class="hint small">${C.money(d.kept)} kept${d.gas ? ` − ${C.money(d.gas)} gas` : ''} ÷ ${mins(d.paid + d.unpaid)}: ${mins(d.paid)} paid${d.unpaid ? ` + ${mins(d.unpaid)} unpaid (${unpaidText(d)})` : ''}.${split ? ` ${split[0].toUpperCase() + split.slice(1)} ${split.includes(' and ') ? 'are' : 'is'} split between your ${d.shifts} shifts that day.` : ''}</p>${asks}</div>`;
   }
   /** Yes/No tapped: saved on the later shift, which may be the one being added right now. */
   function setWentHome(id, home) {
@@ -882,7 +882,7 @@
   }
   $('#month-jump').addEventListener('change', e => { calMonth = e.target.value; calDay = null; renderCalendar(); });
   /**
-   * Above the calendar. No day picked: one line for the month. A day tapped: a small two-line
+   * Above the calendar. No day picked: the month, then what you keep and the real hourly. A day tapped: a small two-line
    * breakdown of that day (total, hours, per hour; then what you keep and the real hourly). Tap again or ✕: month.
    */
   function renderCalSummary(inMonth) {
@@ -890,19 +890,22 @@
     const list = calDay ? inMonth.filter(s => s.date === calDay) : inMonth;
     const sum = C.summarize(list, rate(), isTaxed);
     const perHour = sum.effectiveHourly === null ? '—' : C.money(sum.effectiveHourly) + '/hr';
+    // Real: only when every job in the list has its drive filled in
+    const keepLine = kept => {
+      const real = list.every(s => R.isSetUp(jobOf(s))) ? R.realPay(list, Store.jobs(), car(), kept).hourly : null;
+      return `<div class="cs-sub">${[kept !== null && `Keep ≈ <b class="kept">${C.money(kept)}</b>`, real !== null && `Real ≈ <b>${C.money(real)}/hr</b>`].filter(Boolean).join(' · ')}</div>`;
+    };
     box.classList.toggle('day-mode', !!calDay);
     if (!calDay) {
       box.innerHTML = list.length
-        ? `<b>${C.money(sum.total)}</b> earned · ${sum.count} ${sum.count === 1 ? 'shift' : 'shifts'} · ${C.formatHoursLong(sum.hours)} · <b>${perHour}</b>`
+        ? `<b>${C.money(sum.total)}</b> earned · ${sum.count} ${sum.count === 1 ? 'shift' : 'shifts'} · ${C.formatHoursLong(sum.hours)} · <b>${perHour}</b>${keepLine(totals(list).kept)}` // kept as on Home and Stats
         : 'No shifts this month.';
       return;
     }
     const close = '<button class="cs-close" data-action="cal-month" aria-label="Show the whole month">✕</button>';
     if (!list.length) { box.innerHTML = `<div class="cs-top"><span><b>${prettyDate(calDay)}</b> · no shift saved</span>${close}</div>`; return; }
-    // only when every job worked that day has its drive filled in
-    const real = list.every(s => R.isSetUp(jobOf(s))) ? R.realPay(list, Store.jobs(), car(), sum.kept).hourly : null;
     box.innerHTML = `<div data-action="open-day"><div class="cs-top"><span><b>${prettyDate(calDay)}</b> · <b>${C.money(sum.total)}</b> · ${C.formatHoursLong(sum.hours)} · <b>${perHour}</b></span>${close}</div>
-      <div class="cs-sub">${[sum.kept !== null && `Keep ≈ <b class="kept">${C.money(sum.kept)}</b>`, real !== null && `Real ≈ <b>${C.money(real)}/hr</b>`].filter(Boolean).join(' · ')}</div></div>`;
+      ${keepLine(sum.kept)}</div>`;
   }
 
   function renderDay() {
