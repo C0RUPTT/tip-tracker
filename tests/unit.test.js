@@ -853,3 +853,29 @@ test('real hourly: staying between shifts pays a bit more than going home (a rea
   assert.equal(R.realPay([a, b], [job], c, 261.68).hourly, 34.39);
   assert.equal(R.realPay([a, Object.assign({}, b, { wentHome: false })], [job], c, 261.68).hourly, 36.12);
 });
+
+test('real hourly of each shift in a double: the parts add up to the day', () => {
+  const job = { id: 'r', trip: { driveMin: 10, miles: 1, readyMin: 10 } }, c = { mpg: 2, priceOn: () => 1.035 };
+  const a = { id: 'a', jobId: 'r', date: '2027-01-01', timeIn: '11:41', timeOut: '15:36', hours: 3 + 55 / 60 };
+  const b = { id: 'b', jobId: 'r', date: '2027-01-01', timeIn: '17:28', timeOut: '20:16', hours: 2.8 };
+  const adds = day => {
+    const whole = R.workday(day, job, c), parts = day.filter(s => !s.banquet).map(s => R.shiftPart(s, day, job, c, 0));
+    near(parts.reduce((t, p) => t + p.unpaid, 0), whole.unpaid, 1e-9);
+    near(parts.reduce((t, p) => t + p.gas, 0), whole.gas, 0.02);
+  };
+  // went home: a round trip each, getting ready split
+  assert.equal(R.shiftPart(a, [a, b], job, c, 122.36).hourly, C.round2((122.36 - 1.04) / (3 + 55 / 60 + 25 / 60)));
+  assert.equal(R.shiftPart(b, [a, b], job, c, 139.32).hourly, C.round2((139.32 - 1.04) / (2.8 + 25 / 60)));
+  adds([a, b]);
+  // stayed: one drive each way, so half each
+  const stay = Object.assign({}, b, { wentHome: false });
+  near(R.shiftPart(a, [a, stay], job, c, 0).drive, 10 / 60, 1e-9);
+  adds([a, stay]);
+  // three shifts, home once; one without times; a banquet has none of its own
+  const late = { id: 'x', jobId: 'r', date: '2027-01-01', timeIn: '20:30', timeOut: '22:00', hours: 1.5 };
+  const banquet = { id: 'q', jobId: 'r', date: '2027-01-01', banquet: true, hours: 0, timeIn: '18:00', timeOut: '19:00' };
+  adds([late, b, a]); adds([a, b, { id: 'n', jobId: 'r', date: '2027-01-01', hours: 2 }]); adds([a, b, banquet]);
+  assert.equal(R.shiftPart(banquet, [a, b, banquet], job, c, 50), null);
+  // a single shift: the same as the day
+  assert.equal(R.shiftPart(a, [a], job, c, 122.36).hourly, R.realPay([a], [job], c, 122.36).hourly);
+});

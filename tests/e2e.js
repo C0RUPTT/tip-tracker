@@ -677,11 +677,11 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.screenshot({ path: path.join(OUT, '31-stats-real-hourly.png'), fullPage: true });
   await page.evaluate(() => { const b = document.createElement('button'); b.dataset.id = 'rd'; document.body.append(b); b.click(); b.remove(); });
   const real = async () => (await page.textContent('#detail .page.on .real-box')).replace(/\s+/g, ' ');
-  assert.match(await real(), /this day, 2 shifts.*2 round trips.*2h between shifts\. Went home\?/);
+  assert.match(await real(), /\(this shift\).*5h paid \+ 55m unpaid \(driving 40m, getting ready 15m\)\. Getting ready is split between your 2 shifts that day\..*2h between shifts\. Went home\?/);
   await page.locator('#detail .page.on .real-box').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(OUT, '32-went-home.png') });
   await page.click('#detail .page.on .went-home >> text=No');
-  assert.match(await real(), /9h paid \+ 1h 10m unpaid \(driving 40m, getting ready 30m\)/, 'the gap is your own time');
+  assert.match(await real(), /5h paid \+ 35m unpaid \(driving 20m, getting ready 15m\)\. The drive and getting ready are split/, 'the gap is your own time');
   assert.equal(await page.evaluate(() => Store.get('rd').wentHome), false);
   assert.ok((await statText()).includes('Gas to work (1 round trip)' + gas1), 'Stats follows the answer');
   await page.keyboard.press('Escape');
@@ -689,6 +689,9 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   // ── a day with two shifts: open the day, swipe between them ──
   await page.evaluate(() => TipApp.show('calendar'));
   await page.selectOption('#month-jump', '2026-10');
+  const monthSum = await page.textContent('#month-summary');
+  assert.match(monthSum, /earned · 2 shifts · 9h · \$42\.36\/hrKeep ≈ \$[\d.]+ · Real ≈ \$[\d.]+\/hr$/);
+  await page.screenshot({ path: path.join(OUT, '36-month-real.png') });
   await page.click('#cal [data-day="2026-10-02"]');
   assert.match(await page.textContent('#day-shifts .shift-row'), /4h/, 'the earlier shift is listed first');
   const daySum = await page.textContent('#month-summary');
@@ -707,7 +710,9 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
     assert.equal(await inView(), want);
   };
   await waitView('rl');
-  assert.ok(daySum.includes(await page.textContent('#detail .page.on .real-box b')), 'same real hourly on the day and the shift');
+  const reals = await page.$$eval('#detail .real-box .kv b', els => els.map(e => Number(e.textContent.slice(1))));
+  const dayReal = Number(daySum.match(/Real ≈ \$([\d.]+)/)[1]);
+  assert.ok(reals.length === 2 && reals[0] !== reals[1] && Math.min(...reals) < dayReal && dayReal < Math.max(...reals), 'each shift has its own; the day is in between');
   await page.screenshot({ path: path.join(OUT, '35-day-pages.png') });
   const cdp = await ctx.newCDPSession(page);
   const swipe = async dx => {
@@ -721,7 +726,7 @@ async function makeSlip(browser, html = SLIP_HTML, name = 'sample-slip.png') {
   await page.click('#detail .day-tabs button:last-child'); await waitView('rd');
   // the answer re-draws the pages and stays on this one
   await page.click('#detail .page.on .went-home >> text=Yes'); await waitView('rd');
-  assert.ok((await page.textContent('#month-summary')).includes(await page.textContent('#detail .page.on .real-box b')), 'the day summary follows the answer');
+  assert.notEqual(await page.textContent('#month-summary'), daySum, 'the day summary follows the answer');
   // Delete and Edit are for the shift in view (Delete: answered No here)
   const asked = await page.evaluate(() => {
     const real = window.confirm; let text = '';

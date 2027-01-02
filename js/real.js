@@ -55,6 +55,24 @@
 
   const perHour = (kept, gas, hours) => (hours > 0 ? C.round2((kept - gas) / hours) : null);
 
+  /**
+   * One shift's part of its workday (day = all of that day's shifts at the job, this one included).
+   * Went home in between: each side has its own round trip. Stayed: the trip is split between the
+   * shifts it was for. Getting ready is split between all of them. So the parts add up to the day.
+   * null for a banquet checkout: tips only, no hours of its own.
+   */
+  function shiftPart(shift, day, job, car, kept) {
+    if (shift.banquet) return null;
+    const own = day.filter(s => !s.banquet), d = workday(day, job, car);
+    const starts = d.gaps.filter(g => g.home).map(g => C.span(g.shift)[0]);      // first shift after each time at home
+    const run = s => { const t = C.span(s); return t ? starts.filter(x => x <= t[0]).length : 0; };
+    const sharing = own.filter(s => run(s) === run(shift)).length;
+    const paid = C.paidHours(shift), breaks = pos(shift.hours) - paid;
+    const drive = d.trips ? d.drive / d.trips / sharing : 0, gas = d.trips ? C.round2(d.gas / d.trips / sharing) : 0, ready = d.ready / own.length;
+    const unpaid = breaks + drive + ready;
+    return { paid, breaks, drive, ready, unpaid, gas, kept, shifts: own.length, sharing, hourly: perHour(kept, gas, paid + unpaid) };
+  }
+
   /** Many shifts: every workday added up. kept = what's left of their pay after taxes. Jobs must be set up. */
   function realPay(shifts, jobs, car, kept) {
     const days = {};
@@ -132,7 +150,7 @@
     return Object.assign(out, { status: 'ok' });
   }
 
-  const api = { GAP_HOME, ENOUGH, LENGTHS, lengthOf, byLength, isSetUp, gasPerMile, gapsBetween, workday, realPay, expect };
+  const api = { GAP_HOME, ENOUGH, LENGTHS, lengthOf, byLength, isSetUp, gasPerMile, gapsBetween, workday, shiftPart, realPay, expect };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TipReal = api;
 })(typeof self !== 'undefined' ? self : this);
